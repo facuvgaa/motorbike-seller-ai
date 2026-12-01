@@ -1,0 +1,7 @@
+*.gguf
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+moto-ai/target/
