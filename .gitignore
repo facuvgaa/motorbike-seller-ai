@@ -1,7 +1,10 @@
 *.gguf
 .venv/
+venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 .env
 .env.*
+!.env.example
 moto-ai/target/
