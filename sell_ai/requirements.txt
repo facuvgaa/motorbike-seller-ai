@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+langgraph
+openai
+httpx
+redis
+sqlalchemy
+psycopg[binary]
+aiokafka
