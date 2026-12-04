@@ -8,3 +8,5 @@ __pycache__/
 .env.*
 !.env.example
 moto-ai/target/
+node_modules/
+dist/

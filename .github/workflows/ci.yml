@@ -73,6 +73,32 @@ jobs:
       - name: Run unit tests
         run: pytest -v hitl/tests
 
+  gateway-tests:
+    name: Node.js Gateway Build & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: gateway/package-lock.json
+
+      - name: Install dependencies
+        working-directory: gateway
+        run: npm ci
+
+      - name: Typecheck & build
+        working-directory: gateway
+        run: npm run build
+
+      - name: Run Vitest unit tests
+        working-directory: gateway
+        run: npm test
+
   moto-ai-tests:
     name: Java Moto-AI Build & Tests
     runs-on: ubuntu-latest
