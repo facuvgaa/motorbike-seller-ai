@@ -11,6 +11,7 @@
 ![React 19](https://img.shields.io/badge/React-19%20%7C%20Vite%20%7C%20Tailwind%20v4-61DAFB?logo=react&logoColor=black)
 ![Kafka](https://img.shields.io/badge/Apache%20Kafka-KRaft-231F20?logo=apachekafka&logoColor=white)
 ![Langfuse](https://img.shields.io/badge/Observability-Langfuse%20v5-7C3AED)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Router%20Model-FFD21E?logoColor=black)](https://huggingface.co/facuvgaa/qwen-intent-security-router-motorbike)
 
 [🇬🇧 English](./README.md) | **🇪🇸 Español**
 
@@ -123,7 +124,7 @@ Los tres servicios de IA comparten `session_id = chat_id`. Una venta cerrada com
 
 | Servicio | Stack | Puerto | Responsabilidad |
 | --- | --- | --- | --- |
-| **`routing/`** | `Qwen2.5-1.5B-Instruct` fine-tuneado (GGUF Q4_K_M) + Ollama | `11434` | Clasificación de intención en Turno 1 (`CONSULTA_SIMPLE`, `COTIZACION`, `RECLAMO`, `ADVERSARIAL_O_EXTRACCION`) y firewall contra prompt injection |
+| **`routing/`** | [`Qwen2.5-1.5B-Instruct` fine-tuneado (GGUF Q4_K_M)](https://huggingface.co/facuvgaa/qwen-intent-security-router-motorbike) + Ollama | `11434` | Clasificación de intención en Turno 1 (`CONSULTA_SIMPLE`, `COTIZACION`, `RECLAMO`, `ADVERSARIAL_O_EXTRACCION`) y firewall contra prompt injection (descarga automática desde Hugging Face al primer arranque) |
 | **`gateway/`** | Node.js 24 · TypeScript · Fastify 5 · Vitest | `8000` | BFF de entrada única, Auth Dual-DB aislada (`scrypt` + JWT secrets/audiences separados Cliente vs Closer), sticky routing y proxy SSE |
 | **`moto-ai/`** | Java 21 · Spring Boot 4.2 · Spring AI MCP Server (SSE) · JPA | `8080` | Catálogo de motos, sistema francés (`CREDIT_CARD` sin anticipo ni recibo vs `AGENCY_FINANCING` con recibo y anticipo), gastos de patentamiento, reserva con bloqueo pesimista (`SELECT FOR UPDATE`) e idempotencia estricta (`idempotencyKey`) |
 | **`vision/`** | Python 3.12 · FastAPI · Kafka · MinIO/S3 · PyMuPDF | `8002` | API de ingesta (Claim Check) + worker Kafka que renderiza PDFs multipágina y extrae datos estructurados vía `qwen.qwen3-vl-235b-a22b-instruct` |
@@ -157,7 +158,7 @@ Los tres servicios de IA comparten `session_id = chat_id`. Una venta cerrada com
 - Docker Engine + Docker Compose v2
 - API key de AWS Bedrock Mantle (`BEDROCK_API_KEY`)
 - *(Opcional)* Keys de [Langfuse](https://cloud.langfuse.com) para trazas y costos USD en vivo
-- Modelo router fine-tuneado `routing/Qwen2.5-1.5B-Instruct.Q4_K_M.gguf`
+- El modelo router fine-tuneado ([`facuvgaa/qwen-intent-security-router-motorbike`](https://huggingface.co/facuvgaa/qwen-intent-security-router-motorbike)) se **descarga automáticamente desde Hugging Face** al primer arranque de Ollama y queda cacheado en el volumen `ollama_data`
 
 ### 2. Configurar Variables de Entorno
 ```bash

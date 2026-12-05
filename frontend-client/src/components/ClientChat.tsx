@@ -406,7 +406,7 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
       {/* Header limpio exclusivo de Cliente */}
       <header className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800 bg-slate-950/90 px-4">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-400/15 text-indigo-300">
             <Bike className="h-5 w-5" />
           </div>
           <div>
@@ -421,7 +421,7 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
           <button
             type="button"
             onClick={showCatalogCards}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:border-emerald-500/50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/25 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/20"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Ver motos
@@ -452,10 +452,10 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
                     msg.motorbikes ? "w-full" : "max-w-[85%]"
                   } rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                     isUser
-                      ? "bg-emerald-600 text-white"
+                      ? "border border-indigo-400/30 bg-indigo-500/25 text-white shadow-sm"
                       : msg.blocked
-                      ? "border border-rose-500/40 bg-rose-950/40 text-rose-100"
-                      : "border border-slate-800 bg-slate-900/70 text-slate-100"
+                      ? "border border-rose-400/35 bg-rose-950/35 text-rose-100"
+                      : "border border-slate-800/80 bg-slate-900/80 text-slate-100"
                   }`}
                 >
                   {msg.blocked && (
@@ -477,14 +477,14 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
                   ) : (
                     <div>
                       {msg.statusText && !msg.content && (
-                        <div className="flex items-center gap-2 text-xs text-emerald-300">
+                        <div className="flex items-center gap-2 text-xs text-indigo-300">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           <span>{msg.statusText}</span>
                         </div>
                       )}
                       {msg.content && <MarkdownMessage content={msg.content} />}
                       {msg.streaming && msg.content && (
-                        <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-emerald-400 align-middle" />
+                        <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-indigo-300 align-middle" />
                       )}
                     </div>
                   )}
@@ -497,8 +497,8 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
                   )}
 
                   {msg.salesLeadCode && (
-                    <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
-                      <p className="text-[11px] uppercase tracking-wider text-emerald-300">
+                    <div className="mt-3 rounded-xl border border-indigo-400/30 bg-indigo-500/10 p-3">
+                      <p className="text-[11px] uppercase tracking-wider text-indigo-200">
                         Solicitud registrada — un asesor se pondrá en contacto
                       </p>
                       <p className="mt-0.5 font-mono text-sm font-bold text-white">
@@ -509,7 +509,7 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
 
                   <p
                     className={`mt-1.5 text-right text-[10px] ${
-                      isUser ? "text-emerald-100/70" : "text-slate-500"
+                      isUser ? "text-indigo-200/70" : "text-slate-500"
                     }`}
                   >
                     {msg.timestamp}
@@ -520,7 +520,7 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
           })}
 
           {awaitingVision && (
-            <div className="flex items-center gap-2 text-xs text-emerald-300">
+            <div className="flex items-center gap-2 text-xs text-indigo-300">
               <Loader2 className="h-4 w-4 animate-spin" />
               Analizando tu documento y preparando tu cotización...
             </div>
@@ -538,7 +538,7 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
         {/* Input */}
         <div className="border-t border-slate-800 bg-slate-950 p-3">
           {selectedFile && (
-            <div className="mb-2 inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+            <div className="mb-2 inline-flex items-center gap-2 rounded-lg border border-indigo-400/30 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-200">
               <FileText className="h-3.5 w-3.5" />
               <span className="max-w-xs truncate">{selectedFile.name}</span>
               <button
@@ -564,7 +564,7 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-indigo-400/50 hover:text-indigo-200"
               title="Adjuntar boleta de sueldo (PDF), DNI o foto de moto"
             >
               <Paperclip className="h-5 w-5" />
@@ -581,14 +581,14 @@ export function ClientChat({ session, onLogout }: ClientChatProps) {
                 }
               }}
               placeholder="Preguntá por una moto, cuotas o adjuntá tu boleta de sueldo PDF..."
-              className="h-11 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-4 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              className="h-11 flex-1 rounded-xl border border-slate-700/80 bg-slate-900 px-4 text-sm text-white placeholder-slate-500 focus:border-indigo-400/70 focus:outline-none"
             />
 
             <button
               type="button"
               disabled={sending || (!input.trim() && !selectedFile)}
               onClick={() => void sendMessage()}
-              className="inline-flex h-11 items-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
+              className="inline-flex h-11 items-center gap-2 rounded-xl bg-indigo-500/90 px-4 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-40"
             >
               {sending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

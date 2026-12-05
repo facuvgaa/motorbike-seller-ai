@@ -29,8 +29,8 @@ services:
       test: ["CMD-SHELL", "ollama list | grep -q '^qwen-router'"]
       interval: 10s
       timeout: 5s
-      retries: 12
-      start_period: 10s
+      retries: 30
+      start_period: 15s
 
   minio:
     image: cgr.dev/chainguard/minio:latest
