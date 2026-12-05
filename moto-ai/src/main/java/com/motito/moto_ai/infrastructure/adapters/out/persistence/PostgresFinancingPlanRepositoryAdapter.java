@@ -6,6 +6,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Component;
 
 import com.motito.moto_ai.domain.models.FinancingPlan;
+import com.motito.moto_ai.domain.models.FinancingPlan.FinancingType;
 import com.motito.moto_ai.domain.ports.FinancingPlanRepositoryPort;
 import com.motito.moto_ai.infrastructure.adapters.out.persistence.entity.FinancingPlanEntity;
 import com.motito.moto_ai.infrastructure.adapters.out.persistence.repository.SpringDataFinancingPlanRepository;
@@ -27,18 +28,24 @@ public class PostgresFinancingPlanRepositoryAdapter implements FinancingPlanRepo
     }
 
     @Override
-    public Optional<FinancingPlan> findActiveByInstallments(int installments) {
-        return repository.findByInstallmentsAndActiveTrue(installments).map(this::toDomain);
+    public Optional<FinancingPlan> findActiveByFinancingTypeAndInstallments(
+            FinancingType financingType,
+            int installments
+    ) {
+        return repository.findByFinancingTypeAndInstallmentsAndActiveTrue(financingType, installments)
+                .map(this::toDomain);
     }
 
     private FinancingPlan toDomain(FinancingPlanEntity e) {
         return new FinancingPlan(
                 e.getId(),
                 e.getName(),
+                e.getFinancingType(),
                 e.getInstallments(),
                 e.getAnnualNominalRatePct(),
                 e.getMinDownPaymentPct(),
                 e.getMaxInstallmentToIncomePct(),
+                e.isRequiresSalaryProof(),
                 e.isActive()
         );
     }

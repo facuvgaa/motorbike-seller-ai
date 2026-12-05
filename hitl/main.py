@@ -21,11 +21,18 @@ from hitl.infrastructure.adapters.minio.s3_presigned_url_adapter import (
 )
 from hitl.infrastructure.api.routes import router
 from hitl.infrastructure.config import Settings
+from hitl.infrastructure.observability.langfuse_tracker import langfuse_tracker
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = Settings()
+    langfuse_tracker.configure(
+        public_key=settings.langfuse_public_key,
+        secret_key=settings.langfuse_secret_key,
+        base_url=settings.resolved_langfuse_base_url,
+        environment=settings.langfuse_environment,
+    )
     lead_source = HttpMotoAiLeadAdapter(base_url=settings.moto_ai_base_url)
     conv_source = HttpSellAiConversationAdapter(base_url=settings.sell_ai_base_url)
     presigner = S3PresignedUrlAdapter(
@@ -58,7 +65,10 @@ async def lifespan(app: FastAPI):
         presigner=presigner,
         presigned_ttl_seconds=settings.presigned_url_ttl_seconds,
     )
-    yield
+    try:
+        yield
+    finally:
+        langfuse_tracker.flush()
 
 
 app = FastAPI(title="Motobike HITL Bitácora Service", lifespan=lifespan)

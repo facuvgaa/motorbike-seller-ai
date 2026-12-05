@@ -27,6 +27,7 @@ import com.motito.moto_ai.application.commands.ReviewSalesLeadCommand.Decision;
 import com.motito.moto_ai.application.commands.ReviewSalesLeadUseCase;
 import com.motito.moto_ai.domain.exceptions.InsufficientStockException;
 import com.motito.moto_ai.domain.exceptions.InvalidLeadStateException;
+import com.motito.moto_ai.domain.models.FinancingPlan.FinancingType;
 import com.motito.moto_ai.domain.models.Motorbike;
 import com.motito.moto_ai.domain.models.SalesLead;
 import com.motito.moto_ai.domain.models.SalesLead.SalesLeadStatus;
@@ -71,6 +72,7 @@ class SalesLeadConcurrencyAndIdempotencyTest {
                                 "chat-" + idx,
                                 lastBike.id(),
                                 12,
+                                FinancingType.AGENCY_FINANCING,
                                 new BigDecimal("2000000.00"),
                                 new BigDecimal("2500000.00"),
                                 false,
@@ -125,6 +127,7 @@ class SalesLeadConcurrencyAndIdempotencyTest {
                             "chat-retry",
                             bike.id(),
                             12,
+                            FinancingType.AGENCY_FINANCING,
                             new BigDecimal("1200000.00"),
                             new BigDecimal("1800000.00"),
                             false,
@@ -164,6 +167,7 @@ class SalesLeadConcurrencyAndIdempotencyTest {
                 "chat-hitl",
                 bike.id(),
                 18,
+                FinancingType.AGENCY_FINANCING,
                 new BigDecimal("1500000.00"),
                 new BigDecimal("1727750.99"),
                 false,

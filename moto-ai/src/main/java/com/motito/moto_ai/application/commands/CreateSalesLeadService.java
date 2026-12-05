@@ -87,8 +87,9 @@ public class CreateSalesLeadService implements CreateSalesLeadUseCase {
         BigDecimal monthlyInstallment = null;
 
         if (installments != null && installments > 0) {
-            FinancingPlan plan = planRepository.findActiveByInstallments(installments)
-                    .orElseThrow(() -> new FinancingPlanNotFoundException(installments));
+            var type = command.resolvedFinancingType();
+            FinancingPlan plan = planRepository.findActiveByFinancingTypeAndInstallments(type, installments)
+                    .orElseThrow(() -> new FinancingPlanNotFoundException(type, installments));
             FinancingQuote quote = FinancingCalculator.calculate(
                     bike,
                     plan,

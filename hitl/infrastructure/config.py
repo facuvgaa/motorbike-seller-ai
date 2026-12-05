@@ -31,6 +31,17 @@ class Settings(BaseSettings):
     aws_bearer_token_bedrock: str | None = None
     bedrock_api_key: str | None = None
 
+    # Langfuse (observabilidad de trazas, tokens y costo USD — opcional/fail-open)
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_host: str | None = None
+    langfuse_base_url: str | None = None
+    langfuse_environment: str = "dev"
+
+    @property
+    def resolved_langfuse_base_url(self) -> str:
+        return self.langfuse_base_url or self.langfuse_host or "https://cloud.langfuse.com"
+
     @property
     def resolved_presign_endpoint(self) -> str | None:
         return self.s3_public_endpoint or self.s3_endpoint

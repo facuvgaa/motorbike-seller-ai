@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   vision-tests:
     name: Python Vision Tests
@@ -73,6 +77,76 @@ jobs:
       - name: Run unit tests
         run: pytest -v hitl/tests
 
+  gateway-tests:
+    name: Node.js Gateway Build & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: gateway/package-lock.json
+
+      - name: Install dependencies
+        working-directory: gateway
+        run: npm ci
+
+      - name: Typecheck & build
+        working-directory: gateway
+        run: npm run build
+
+      - name: Run Vitest unit tests
+        working-directory: gateway
+        run: npm test
+
+  frontend-client-build:
+    name: React Client Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: frontend-client/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend-client
+        run: npm ci
+
+      - name: Typecheck & Vite build
+        working-directory: frontend-client
+        run: npm run build
+
+  frontend-closer-build:
+    name: React Closer Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: frontend-closer/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend-closer
+        run: npm ci
+
+      - name: Typecheck & Vite build
+        working-directory: frontend-closer
+        run: npm run build
+
   moto-ai-tests:
     name: Java Moto-AI Build & Tests
     runs-on: ubuntu-latest
@@ -90,7 +164,7 @@ jobs:
 
       - name: Run Maven tests and build JAR
         working-directory: moto-ai
-        run: chmod +x mvnw && ./mvnw -B clean verify
+        run: mvn -B clean verify
 
   compose-validate:
     name: Validate Docker Compose
@@ -99,5 +173,80 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate docker-compose.yml
-        run: docker compose config -q
+      - name: Validate docker-compose.yml & docker-compose.apps.yml
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.apps.yml config -q
+
+  build-and-push-images:
+    name: Build & Push Docker Image (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    needs:
+      - vision-tests
+      - sell-ai-tests
+      - hitl-tests
+      - gateway-tests
+      - frontend-client-build
+      - frontend-closer-build
+      - moto-ai-tests
+      - compose-validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: moto-ai
+            context: ./moto-ai
+            dockerfile: ./moto-ai/Dockerfile
+          - service: vision
+            context: .
+            dockerfile: ./vision/Dockerfile
+          - service: sell-ai
+            context: .
+            dockerfile: ./sell_ai/Dockerfile
+          - service: hitl
+            context: .
+            dockerfile: ./hitl/Dockerfile
+          - service: gateway
+            context: ./gateway
+            dockerfile: ./gateway/Dockerfile
+          - service: frontend-client
+            context: ./frontend-client
+            dockerfile: ./frontend-client/Dockerfile
+          - service: frontend-closer
+            context: ./frontend-closer
+            dockerfile: ./frontend-closer/Dockerfile
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.service }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
