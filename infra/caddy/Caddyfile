@@ -1,0 +1,38 @@
+{
+    email {$ACME_EMAIL}
+}
+
+(security_headers) {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+}
+
+# App Clientes (Chat + Tarjetas + SSE streaming sin buffering)
+{$CLIENT_DOMAIN} {
+    import security_headers
+    encode zstd gzip
+
+    @sse path /api/chat/stream /api/chat/*/stream
+    handle @sse {
+        reverse_proxy frontend-client:80 {
+            flush_interval -1
+        }
+    }
+
+    handle {
+        reverse_proxy frontend-client:80
+    }
+}
+
+# App Closers (Bitácora HITL aislada)
+{$CLOSER_DOMAIN} {
+    import security_headers
+    encode zstd gzip
+
+    reverse_proxy frontend-closer:80
+}

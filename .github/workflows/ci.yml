@@ -173,10 +173,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate docker-compose.yml & docker-compose.apps.yml
+      - name: Validate docker-compose files (dev, apps & prod)
         run: |
           docker compose config -q
           docker compose -f docker-compose.yml -f docker-compose.apps.yml config -q
+          MAIN_DB_PASSWORD=ci CLIENTS_AUTH_DB_PASSWORD=ci CLOSERS_AUTH_DB_PASSWORD=ci S3_BUCKET=ci-bucket \
+            docker compose -f docker-compose.prod.yml config -q
 
   build-and-push-images:
     name: Build & Push Docker Image (${{ matrix.service }})
