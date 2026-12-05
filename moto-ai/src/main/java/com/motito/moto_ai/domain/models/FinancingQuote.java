@@ -2,6 +2,8 @@ package com.motito.moto_ai.domain.models;
 
 import java.math.BigDecimal;
 
+import com.motito.moto_ai.domain.models.FinancingPlan.FinancingType;
+
 public record FinancingQuote(
         Long motorbikeId,
         String motorbikeLabel,
@@ -12,6 +14,8 @@ public record FinancingQuote(
         boolean includeRegistrationInFinancing,
         Long planId,
         String planName,
+        FinancingType financingType,
+        boolean requiresSalaryProof,
         int installments,
         BigDecimal annualNominalRatePct,
         BigDecimal downPaymentArs,

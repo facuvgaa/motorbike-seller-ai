@@ -37,13 +37,15 @@ public final class FinancingCalculator {
         OnRoadCosts costs = OnRoadCosts.fromListPrice(bike.priceArs());
         BigDecimal baseAmount = includeRegistrationInFinancing ? costs.onRoadPriceArs() : costs.listPriceArs();
 
-        BigDecimal safeDownPayment = downPaymentArs == null
-                ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-                : downPaymentArs.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
-
         BigDecimal minDownPayment = baseAmount
                 .multiply(plan.minDownPaymentPct())
                 .divide(HUNDRED, 2, RoundingMode.HALF_UP);
+
+        // Si el cliente no informó anticipo (null), cotizamos automáticamente con el mínimo del plan
+        // (0 en tarjeta de crédito, 20%/25% en financiación propia) para que el LLM no invente montos.
+        BigDecimal safeDownPayment = downPaymentArs == null
+                ? minDownPayment
+                : downPaymentArs.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
 
         BigDecimal financedAmount = baseAmount.subtract(safeDownPayment).max(BigDecimal.ZERO)
                 .setScale(2, RoundingMode.HALF_UP);
@@ -70,39 +72,30 @@ public final class FinancingCalculator {
 
         if (safeDownPayment.compareTo(minDownPayment) < 0) {
             eligibility = FinancingEligibility.INSUFFICIENT_DOWN_PAYMENT;
-            recommendation = "El anticipo mínimo requerido para este plan es $" + minDownPayment
+            recommendation = "El anticipo mínimo requerido para este plan de financiación propia es $" + minDownPayment
                     + " (gastos de patentamiento y formularios: $" + costs.totalRegistrationAndFormsArs() + ").";
+        } else if (!plan.requiresSalaryProof()) {
+            // Tarjeta de crédito: sin anticipo obligatorio y sin recibo de sueldo (sujeto a límite de la tarjeta)
+            eligibility = FinancingEligibility.APPROVED;
+            recommendation = "Plan con tarjeta de crédito (sin anticipo obligatorio y sin boleta de sueldo; "
+                    + "sujeto al límite disponible de la tarjeta). Total en mano al retirar ("
+                    + (includeRegistrationInFinancing
+                            ? "patentamiento incluido en la tarjeta"
+                            : "patentamiento y formularios")
+                    + "): $" + totalCashUpfront + ".";
         } else if (netSalaryArs == null || netSalaryArs.compareTo(BigDecimal.ZERO) <= 0) {
             eligibility = FinancingEligibility.SALARY_NOT_PROVIDED;
-            recommendation = "Cuota calculada. Total en mano al retirar: $" + totalCashUpfront
-                    + ". Solicitá boleta de sueldo para validar afectación de ingresos.";
+            recommendation = "Cuota de financiación propia calculada. Total en mano al retirar: $" + totalCashUpfront
+                    + ". Solicitá recibo de sueldo para enviarlo a evaluación de la agencia.";
         } else {
             installmentToIncomePct = monthlyInstallment
                     .multiply(HUNDRED)
                     .divide(netSalaryArs, 2, RoundingMode.HALF_UP);
-
-            if (installmentToIncomePct.compareTo(plan.maxInstallmentToIncomePct()) <= 0) {
-                eligibility = FinancingEligibility.APPROVED;
-                recommendation = "Pre-aprobable: la cuota representa el " + installmentToIncomePct
-                        + "% del sueldo neto (límite " + plan.maxInstallmentToIncomePct()
-                        + "%). Total en mano al retirar (anticipo"
-                        + (includeRegistrationInFinancing ? ", patentamiento financiado" : " + patentamiento y formularios")
-                        + "): $" + totalCashUpfront + ".";
-            } else {
-                eligibility = FinancingEligibility.NEEDS_HIGHER_DOWN_PAYMENT;
-                BigDecimal maxAllowedInstallment = netSalaryArs
-                        .multiply(plan.maxInstallmentToIncomePct())
-                        .divide(HUNDRED, 2, RoundingMode.HALF_UP);
-                BigDecimal maxFinanced = maxFinancedPrincipal(
-                        maxAllowedInstallment,
-                        plan.annualNominalRatePct(),
-                        plan.installments()
-                );
-                suggestedDownPayment = baseAmount.subtract(maxFinanced).max(minDownPayment)
-                        .setScale(2, RoundingMode.HALF_UP);
-                recommendation = "La cuota supera el " + plan.maxInstallmentToIncomePct()
-                        + "% del sueldo neto. Con un anticipo de $" + suggestedDownPayment + " quedaría aprobable.";
-            }
+            eligibility = FinancingEligibility.APPROVED;
+            recommendation = "Listo para evaluar por la agencia con recibo de sueldo adjunto. "
+                    + "Total en mano al retirar (anticipo"
+                    + (includeRegistrationInFinancing ? ", patentamiento financiado" : " + patentamiento y formularios")
+                    + "): $" + totalCashUpfront + ".";
         }
 
         return new FinancingQuote(
@@ -115,6 +108,8 @@ public final class FinancingCalculator {
                 includeRegistrationInFinancing,
                 plan.id(),
                 plan.name(),
+                plan.financingType(),
+                plan.requiresSalaryProof(),
                 plan.installments(),
                 plan.annualNominalRatePct(),
                 safeDownPayment,
@@ -122,7 +117,7 @@ public final class FinancingCalculator {
                 financedAmount,
                 monthlyInstallment,
                 totalPayable,
-                netSalaryArs,
+                plan.requiresSalaryProof() ? netSalaryArs : null,
                 installmentToIncomePct,
                 eligibility,
                 suggestedDownPayment,

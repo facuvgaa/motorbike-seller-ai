@@ -1,0 +1,177 @@
+# Overlay de aplicaciones para levantar el stack 100% containerizado:
+#   docker compose -f docker-compose.yml -f docker-compose.apps.yml up -d --build
+# (Si ya tenés Ollama corriendo en tu host en :11434, corré con OLLAMA_HOST_PORT=11435)
+
+x-common-env-file: &common-env-file
+  env_file:
+    - path: .env
+      required: false
+
+services:
+  moto-ai:
+    build:
+      context: ./moto-ai
+      dockerfile: Dockerfile
+    container_name: motobike_moto_ai
+    restart: unless-stopped
+    <<: *common-env-file
+    environment:
+      DB_URL: jdbc:postgresql://postgrest:5432/motobike_db
+      DB_USERNAME: moto-admin
+      DB_PASSWORD: secret123
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgrest:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/api/motorbikes >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+
+  vision:
+    build:
+      context: .
+      dockerfile: vision/Dockerfile
+    image: motobike-vision:latest
+    container_name: motobike_vision_api
+    restart: unless-stopped
+    <<: *common-env-file
+    environment:
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-motobike-vision}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin123}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8002:8002"
+    depends_on:
+      - minio
+      - kafka
+
+  vision-worker:
+    build:
+      context: .
+      dockerfile: vision/Dockerfile
+    image: motobike-vision:latest
+    container_name: motobike_vision_worker
+    restart: unless-stopped
+    command: ["python", "-m", "vision.worker"]
+    <<: *common-env-file
+    environment:
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-motobike-vision}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin123}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      - vision
+      - minio
+      - kafka
+
+  sell_ai:
+    build:
+      context: .
+      dockerfile: sell_ai/Dockerfile
+    container_name: motobike_sell_ai
+    restart: unless-stopped
+    <<: *common-env-file
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      SELL_AI_DATABASE_URL: postgresql+psycopg://moto-admin:secret123@postgrest:5432/motobike_db
+      MCP_MOTO_AI_URL: http://moto-ai:8080/sse
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgrest:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      moto-ai:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+
+  hitl:
+    build:
+      context: .
+      dockerfile: hitl/Dockerfile
+    container_name: motobike_hitl
+    restart: unless-stopped
+    <<: *common-env-file
+    environment:
+      MOTO_AI_BASE_URL: http://moto-ai:8080
+      SELL_AI_BASE_URL: http://sell_ai:8003
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3_BUCKET: ${S3_BUCKET:-motobike-vision}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin123}
+    ports:
+      - "8004:8004"
+    depends_on:
+      moto-ai:
+        condition: service_healthy
+      sell_ai:
+        condition: service_started
+      minio:
+        condition: service_started
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: motobike_gateway
+    restart: unless-stopped
+    <<: *common-env-file
+    environment:
+      GATEWAY_PORT: 8000
+      OLLAMA_BASE_URL: http://ollama:11434
+      VISION_BASE_URL: http://vision:8002
+      SELL_AI_BASE_URL: http://sell_ai:8003
+      HITL_BASE_URL: http://hitl:8004
+      MOTO_AI_BASE_URL: http://moto-ai:8080
+      CLIENTS_AUTH_DB_URL: postgresql://${CLIENTS_AUTH_DB_USER:-clients_auth_admin}:${CLIENTS_AUTH_DB_PASSWORD:-clients_secret_123}@postgres_clients_auth:5432/${CLIENTS_AUTH_DB_NAME:-clients_auth_db}
+      CLOSERS_AUTH_DB_URL: postgresql://${CLOSERS_AUTH_DB_USER:-closers_auth_admin}:${CLOSERS_AUTH_DB_PASSWORD:-closers_secret_123}@postgres_closers_auth:5432/${CLOSERS_AUTH_DB_NAME:-closers_auth_db}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres_clients_auth:
+        condition: service_healthy
+      postgres_closers_auth:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      moto-ai:
+        condition: service_healthy
+      vision:
+        condition: service_started
+      sell_ai:
+        condition: service_started
+      hitl:
+        condition: service_started
+
+  frontend-client:
+    build:
+      context: ./frontend-client
+      dockerfile: Dockerfile
+    container_name: motobike_frontend_client
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - gateway
+
+  frontend-closer:
+    build:
+      context: ./frontend-closer
+      dockerfile: Dockerfile
+    container_name: motobike_frontend_closer
+    restart: unless-stopped
+    ports:
+      - "5174:80"
+    depends_on:
+      - gateway

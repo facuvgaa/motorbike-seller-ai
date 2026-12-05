@@ -7,6 +7,7 @@ from openai import AsyncOpenAI
 from vision.domain.models.docs_model import VisionAnalysisResult
 from vision.domain.ports.analyzer_port import VisionAnalyzerPort
 from vision.domain.prompts.vision_prompt import build_vision_system_prompt
+from vision.infrastructure.observability.langfuse_tracker import langfuse_tracker
 
 
 class BedrockVisionAnalyzer(VisionAnalyzerPort):
@@ -28,21 +29,41 @@ class BedrockVisionAnalyzer(VisionAnalyzerPort):
             else "Analiza este archivo enviado por el cliente."
         )
 
-        response = await self._client.chat.completions.create(
+        with langfuse_tracker.observe_generation(
             model=self._model,
-            temperature=0.0,
-            messages=[
-                {"role": "system", "content": self._system_prompt},
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": user_text}, *image_parts],
-                },
-            ],
-        )
+            metadata_input={
+                "mime_type": mime_type,
+                "pages_sent": len(image_parts),
+                "bytes_size": len(image_bytes),
+                "user_message": user_text,
+            },
+        ) as gen:
+            response = await self._client.chat.completions.create(
+                model=self._model,
+                temperature=0.0,
+                messages=[
+                    {"role": "system", "content": self._system_prompt},
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": user_text}, *image_parts],
+                    },
+                ],
+            )
 
-        raw = response.choices[0].message.content or "{}"
-        cleaned = self._strip_markdown_fences(raw)
-        return VisionAnalysisResult.model_validate_json(cleaned)
+            raw = response.choices[0].message.content or "{}"
+            cleaned = self._strip_markdown_fences(raw)
+            parsed = VisionAnalysisResult.model_validate_json(cleaned)
+
+            usage = getattr(response, "usage", None)
+            langfuse_tracker.record_usage(
+                observation=gen,
+                model=self._model,
+                output=parsed.model_dump(mode="json"),
+                prompt_tokens=getattr(usage, "prompt_tokens", None) if usage else None,
+                completion_tokens=getattr(usage, "completion_tokens", None) if usage else None,
+                total_tokens=getattr(usage, "total_tokens", None) if usage else None,
+            )
+            return parsed
 
     async def _build_image_parts(
         self, data: bytes, mime_type: str

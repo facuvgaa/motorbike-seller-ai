@@ -9,13 +9,18 @@ services:
       POSTGRES_USER: moto-admin
       POSTGRES_PASSWORD: secret123
       POSTGRES_DB: motobike_db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U moto-admin -d motobike_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   ollama:
     image: ollama/ollama:latest
     container_name: motobike_routing_ollama
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      - "${OLLAMA_HOST_PORT:-11434}:11434"
     volumes:
       - ollama_data:/root/.ollama
       - ./routing:/models:ro
@@ -78,8 +83,46 @@ services:
       timeout: 5s
       retries: 5
 
+  postgres_clients_auth:
+    image: postgres:17-alpine
+    container_name: motobike_clients_auth_db
+    restart: unless-stopped
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: ${CLIENTS_AUTH_DB_USER:-clients_auth_admin}
+      POSTGRES_PASSWORD: ${CLIENTS_AUTH_DB_PASSWORD:-clients_secret_123}
+      POSTGRES_DB: ${CLIENTS_AUTH_DB_NAME:-clients_auth_db}
+    volumes:
+      - clients_auth_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CLIENTS_AUTH_DB_USER:-clients_auth_admin} -d ${CLIENTS_AUTH_DB_NAME:-clients_auth_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres_closers_auth:
+    image: postgres:17-alpine
+    container_name: motobike_closers_auth_db
+    restart: unless-stopped
+    ports:
+      - "5434:5432"
+    environment:
+      POSTGRES_USER: ${CLOSERS_AUTH_DB_USER:-closers_auth_admin}
+      POSTGRES_PASSWORD: ${CLOSERS_AUTH_DB_PASSWORD:-closers_secret_123}
+      POSTGRES_DB: ${CLOSERS_AUTH_DB_NAME:-closers_auth_db}
+    volumes:
+      - closers_auth_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CLOSERS_AUTH_DB_USER:-closers_auth_admin} -d ${CLOSERS_AUTH_DB_NAME:-closers_auth_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   ollama_data:
   minio_data:
   kafka_data:
   redis_data:
+  clients_auth_data:
+  closers_auth_data:

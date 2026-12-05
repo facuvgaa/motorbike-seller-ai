@@ -2,11 +2,14 @@ package com.motito.moto_ai.application.commands;
 
 import java.math.BigDecimal;
 
+import com.motito.moto_ai.domain.models.FinancingPlan.FinancingType;
+
 public record CreateSalesLeadCommand(
         String idempotencyKey,
         String chatId,
         Long motorbikeId,
         Integer installments,
+        FinancingType financingType,
         BigDecimal downPaymentArs,
         BigDecimal netSalaryArs,
         boolean includeRegistrationInFinancing,
@@ -26,5 +29,9 @@ public record CreateSalesLeadCommand(
         if (motorbikeId == null) {
             throw new IllegalArgumentException("motorbikeId es obligatorio");
         }
+    }
+
+    public FinancingType resolvedFinancingType() {
+        return financingType != null ? financingType : FinancingType.AGENCY_FINANCING;
     }
 }

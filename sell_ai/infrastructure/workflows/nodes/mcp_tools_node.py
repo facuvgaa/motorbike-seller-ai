@@ -5,88 +5,188 @@ from typing import Any
 
 from sell_ai.domain.models.chat_model import LlmToolCall
 from sell_ai.domain.ports.moto_catalog_port import MotoCatalogPort
+from sell_ai.infrastructure.observability.langfuse_tracker import langfuse_tracker
 from sell_ai.infrastructure.workflows.state.sales_workflow_state import (
     SalesWorkflowState,
 )
+from sell_ai.infrastructure.workflows.streaming import emit_status
 
 logger = logging.getLogger(__name__)
+
+_TOOL_STATUS_LABELS: dict[str, str] = {
+    "search_motorbikes": "Consultando catálogo y stock en vivo...",
+    "calculate_financing": "Calculando cuotas y patentamiento...",
+    "create_sales_lead": "Registrando tu reserva...",
+}
 
 
 def make_mcp_tools_node(catalog: MotoCatalogPort):
     async def _run_single_tool(
         tc: LlmToolCall,
         state: SalesWorkflowState,
-    ) -> tuple[dict[str, Any], str | None]:
+    ) -> tuple[dict[str, Any], str | None, dict[str, Any]]:
         session = state["session"]
         args = tc.arguments
         lead_code: str | None = None
+        deal_patch: dict[str, Any] = {}
 
-        try:
-            if tc.name == "search_motorbikes":
-                result: Any = await catalog.search_motorbikes(
-                    brand=args.get("brand"),
-                    model=args.get("model"),
-                    max_displacement_cc=args.get("maxDisplacementCc"),
-                    max_price_ars=args.get("maxPriceArs"),
-                    only_in_stock=args.get("onlyInStock", True),
-                )
-            elif tc.name == "calculate_financing":
-                result = await catalog.calculate_financing(
-                    motorbike_id=int(args["motorbikeId"]),
-                    installments=int(args["installments"]),
-                    down_payment_ars=args.get("downPaymentArs"),
-                    net_salary_ars=args.get("netSalaryArs") or session.net_salary_ars,
-                    include_registration_in_financing=bool(
-                        args.get("includeRegistrationInFinancing", False)
-                    ),
-                )
-            elif tc.name == "create_sales_lead":
-                obs = args.get("observations") or ""
-                if state["customer_dni"] and state["customer_dni"] not in obs:
-                    obs = f"DNI: {state['customer_dni']}. {obs}".strip()
+        with langfuse_tracker.observe_tool(tc.name, args) as tool_span:
+            try:
+                if tc.name == "search_motorbikes":
+                    result: Any = await catalog.search_motorbikes(
+                        brand=args.get("brand"),
+                        model=args.get("model"),
+                        max_displacement_cc=args.get("maxDisplacementCc"),
+                        max_price_ars=args.get("maxPriceArs"),
+                        only_in_stock=args.get("onlyInStock", True),
+                    )
+                    if isinstance(result, list):
+                        seen = dict(session.deal.catalog_seen)
+                        for bike in result:
+                            if isinstance(bike, dict) and bike.get("id") is not None:
+                                bid = int(bike["id"])
+                                blabel = (
+                                    f"{bike.get('brand', '')} {bike.get('model', '')} ({bike.get('year', '')})"
+                                ).strip()
+                                bprice = bike.get("priceArs")
+                                seen[bid] = (
+                                    f"{blabel} - ${float(bprice):,.0f} ARS"
+                                    if bprice is not None
+                                    else blabel
+                                )
+                        if seen != session.deal.catalog_seen:
+                            deal_patch["catalog_seen"] = seen
+                        if len(result) == 1 and isinstance(result[0], dict):
+                            bike = result[0]
+                            if bike.get("id") is not None:
+                                deal_patch["motorbike_id"] = int(bike["id"])
+                                deal_patch["motorbike_label"] = (
+                                    f"{bike.get('brand', '')} {bike.get('model', '')} ({bike.get('year', '')})".strip()
+                                )
+                                if bike.get("priceArs") is not None:
+                                    deal_patch["list_price_ars"] = float(bike["priceArs"])
+                elif tc.name == "calculate_financing":
+                    # Seguridad determinista: NUNCA aceptar un sueldo inventado por el LLM;
+                    # solo se usa el sueldo neto verificado por `vision` en sesión.
+                    result = await catalog.calculate_financing(
+                        motorbike_id=int(args["motorbikeId"]),
+                        installments=int(args["installments"]),
+                        financing_type=args.get("financingType"),
+                        down_payment_ars=args.get("downPaymentArs"),
+                        net_salary_ars=session.net_salary_ars,
+                        include_registration_in_financing=bool(
+                            args.get("includeRegistrationInFinancing", False)
+                        ),
+                    )
+                    if isinstance(result, dict):
+                        if result.get("motorbikeId") is not None:
+                            deal_patch["motorbike_id"] = int(result["motorbikeId"])
+                        if result.get("motorbikeLabel"):
+                            deal_patch["motorbike_label"] = str(result["motorbikeLabel"])
+                        if result.get("listPriceArs") is not None:
+                            deal_patch["list_price_ars"] = float(result["listPriceArs"])
+                        if result.get("financingType"):
+                            deal_patch["financing_type"] = str(result["financingType"])
+                        if result.get("installments") is not None:
+                            deal_patch["installments"] = int(result["installments"])
+                        if result.get("downPaymentArs") is not None:
+                            deal_patch["down_payment_ars"] = float(result["downPaymentArs"])
+                        if result.get("includeRegistrationInFinancing") is not None:
+                            deal_patch["include_registration_in_financing"] = bool(
+                                result["includeRegistrationInFinancing"]
+                            )
+                        if result.get("monthlyInstallmentArs") is not None:
+                            deal_patch["monthly_installment_ars"] = float(
+                                result["monthlyInstallmentArs"]
+                            )
+                        if result.get("onRoadPriceArs") is not None:
+                            deal_patch["on_road_price_ars"] = float(result["onRoadPriceArs"])
+                        if result.get("totalCashUpfrontArs") is not None:
+                            deal_patch["total_cash_upfront_ars"] = float(
+                                result["totalCashUpfrontArs"]
+                            )
+                        if result.get("eligibility"):
+                            deal_patch["eligibility"] = str(result["eligibility"])
+                elif tc.name == "create_sales_lead":
+                    requested_bike_id = int(args["motorbikeId"])
+                    # Guardrail determinista: impide reservar una moto que nunca se vio o no coincide con la cotizada
+                    if session.deal.catalog_seen and requested_bike_id not in session.deal.catalog_seen:
+                        raise ValueError(
+                            f"motorbikeId={requested_bike_id} no fue consultado en esta charla. "
+                            f"IDs válidos vistos: {session.deal.catalog_seen}. "
+                            "Corregí el motorbikeId antes de crear la reserva."
+                        )
 
-                result = await catalog.create_sales_lead(
-                    idempotency_key=args.get("idempotencyKey")
-                    or f"{session.chat_id}-{args['motorbikeId']}-{args.get('installments', 0)}",
-                    chat_id=session.chat_id,
-                    motorbike_id=int(args["motorbikeId"]),
-                    customer_accepted=bool(args["customerAccepted"]),
-                    installments=args.get("installments"),
-                    down_payment_ars=args.get("downPaymentArs"),
-                    net_salary_ars=args.get("netSalaryArs") or session.net_salary_ars,
-                    include_registration_in_financing=bool(
-                        args.get("includeRegistrationInFinancing", False)
-                    ),
-                    customer_name=state["customer_name"] or args.get("customerName"),
-                    customer_contact=args.get("customerContact"),
-                    document_s3_url=args.get("documentS3Url") or session.document_s3_url,
-                    observations=obs,
-                )
-                if isinstance(result, dict):
-                    lead_code = result.get("code")
-            else:
-                raise ValueError(f"Tool desconocida: {tc.name}")
+                    obs = args.get("observations") or ""
+                    if state["customer_dni"] and state["customer_dni"] not in obs:
+                        obs = f"DNI: {state['customer_dni']}. {obs}".strip()
 
-            content = json.dumps(result, ensure_ascii=False)
-        except Exception as exc:
-            logger.warning("Error ejecutando MCP tool %s: %s", tc.name, exc)
-            content = json.dumps({"error": str(exc)}, ensure_ascii=False)
+                    raw_contact = args.get("customerContact")
+                    effective_contact = (
+                        str(raw_contact).strip()
+                        if raw_contact and not str(raw_contact).strip().lower().startswith("chat-")
+                        else session.deal.customer_contact
+                    )
+                    if effective_contact:
+                        deal_patch["customer_contact"] = effective_contact
 
-        return ({"role": "tool", "tool_call_id": tc.id, "content": content}, lead_code)
+                    result = await catalog.create_sales_lead(
+                        idempotency_key=args.get("idempotencyKey")
+                        or f"{session.chat_id}-{requested_bike_id}-{args.get('installments', 0)}",
+                        chat_id=session.chat_id,
+                        motorbike_id=requested_bike_id,
+                        customer_accepted=bool(args["customerAccepted"]),
+                        installments=args.get("installments"),
+                        financing_type=args.get("financingType"),
+                        down_payment_ars=args.get("downPaymentArs"),
+                        net_salary_ars=session.net_salary_ars,
+                        include_registration_in_financing=bool(
+                            args.get("includeRegistrationInFinancing", False)
+                        ),
+                        customer_name=state["customer_name"] or args.get("customerName"),
+                        customer_contact=effective_contact,
+                        document_s3_url=session.document_s3_url,
+                        observations=obs,
+                    )
+                    if isinstance(result, dict):
+                        lead_code = result.get("code")
+                else:
+                    raise ValueError(f"Tool desconocida: {tc.name}")
+
+                tool_span.update(output=result)
+                content = json.dumps(result, ensure_ascii=False)
+            except Exception as exc:
+                logger.warning("Error ejecutando MCP tool %s: %s", tc.name, exc)
+                tool_span.update(level="ERROR", status_message=str(exc))
+                content = json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+        return ({"role": "tool", "tool_call_id": tc.id, "content": content}, lead_code, deal_patch)
 
     async def mcp_tools_node(state: SalesWorkflowState) -> dict:
-        """Ejecuta todas las tool_calls MCP en paralelo con asyncio.gather."""
+        """Ejecuta todas las tool_calls MCP en paralelo con asyncio.gather y actualiza DealDraft."""
         calls = state["pending_tool_calls"]
+        if calls:
+            label = _TOOL_STATUS_LABELS.get(calls[0].name, "Consultando información...")
+            await emit_status(label)
         results = await asyncio.gather(*(_run_single_tool(tc, state) for tc in calls))
 
         llm_messages = list(state["llm_messages"])
         lead_code = state["sales_lead_code"]
-        for tool_msg, maybe_code in results:
+        merged_deal_patch: dict[str, Any] = {}
+        for tool_msg, maybe_code, deal_patch in results:
             llm_messages.append(tool_msg)
             if maybe_code:
                 lead_code = maybe_code
+            if deal_patch:
+                merged_deal_patch.update(deal_patch)
+
+        session = state["session"]
+        if merged_deal_patch:
+            updated_deal = session.deal.model_copy(update=merged_deal_patch)
+            session = session.model_copy(update={"deal": updated_deal})
 
         return {
+            "session": session,
             "llm_messages": llm_messages,
             "pending_tool_calls": [],
             "tool_round": state["tool_round"] + 1,

@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -9,22 +10,33 @@ from sell_ai.infrastructure.workflows.state.sales_workflow_state import (
     SalesWorkflowState,
 )
 
+
+def _is_valid_contact(value: str | None) -> bool:
+    if not value:
+        return False
+    cleaned = value.strip()
+    if not cleaned or cleaned.lower().startswith("chat-"):
+        return False
+    if "@" in cleaned and "." in cleaned.split("@")[-1]:
+        return True
+    digits = re.sub(r"\D", "", cleaned)
+    return 8 <= len(digits) <= 15
+
 SALES_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
             "name": "search_motorbikes",
             "description": (
-                "Busca motos en el catálogo real de la concesionaria por marca, modelo, "
-                "cilindrada máxima en cc, precio máximo en ARS y stock disponible."
+                "Consulta el catálogo real de motos en stock de la concesionaria. "
+                "Llamala SIN argumentos para ver todas las motos disponibles (110cc, 125cc, 150cc, 200cc, 250cc), "
+                "o filtrá opcionalmente por marca/modelo solo si el cliente pidió uno puntual."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "brand": {"type": "string"},
                     "model": {"type": "string"},
-                    "maxDisplacementCc": {"type": "integer"},
-                    "maxPriceArs": {"type": "number"},
                     "onlyInStock": {"type": "boolean"},
                 },
             },
@@ -35,19 +47,25 @@ SALES_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "calculate_financing",
             "description": (
-                "Calcula financiación (6, 12, 18 o 24 cuotas), patentamiento, formularios, "
-                "precio puesto en calle y evaluación del 30% del sueldo neto."
+                "Calcula cuotas, patentamiento, formularios y precio puesto en calle. "
+                "Usa financingType='CREDIT_CARD' para cuotas con tarjeta de crédito (3, 6, 12 o 18 cuotas, "
+                "sin anticipo obligatorio ni recibo de sueldo) o financingType='AGENCY_FINANCING' para "
+                "financiación propia de la agencia (6, 12, 18 o 24 cuotas, con recibo de sueldo y anticipo mínimo). "
+                "El sueldo neto verificado se inyecta automáticamente desde Vision (NUNCA lo inventes)."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "motorbikeId": {"type": "integer"},
-                    "installments": {"type": "integer", "enum": [6, 12, 18, 24]},
+                    "installments": {"type": "integer", "enum": [3, 6, 12, 18, 24]},
+                    "financingType": {
+                        "type": "string",
+                        "enum": ["CREDIT_CARD", "AGENCY_FINANCING"],
+                    },
                     "downPaymentArs": {"type": "number"},
-                    "netSalaryArs": {"type": "number"},
                     "includeRegistrationInFinancing": {"type": "boolean"},
                 },
-                "required": ["motorbikeId", "installments"],
+                "required": ["motorbikeId", "installments", "financingType"],
             },
         },
     },
@@ -57,7 +75,8 @@ SALES_TOOLS: list[dict[str, Any]] = [
             "name": "create_sales_lead",
             "description": (
                 "Crea un anuncio de venta Human-in-the-Loop para que un asesor humano cierre la operación. "
-                "Requiere nombre completo y DNI del cliente."
+                "Requiere nombre completo, DNI y teléfono/WhatsApp o email real del cliente. "
+                "El sueldo neto y la URL S3 se inyectan automáticamente desde Vision."
             ),
             "parameters": {
                 "type": "object",
@@ -66,14 +85,19 @@ SALES_TOOLS: list[dict[str, Any]] = [
                     "chatId": {"type": "string"},
                     "motorbikeId": {"type": "integer"},
                     "installments": {"type": "integer"},
+                    "financingType": {
+                        "type": "string",
+                        "enum": ["CREDIT_CARD", "AGENCY_FINANCING"],
+                    },
                     "downPaymentArs": {"type": "number"},
-                    "netSalaryArs": {"type": "number"},
                     "includeRegistrationInFinancing": {"type": "boolean"},
                     "customerAccepted": {"type": "boolean"},
                     "customerName": {"type": "string"},
                     "customerDni": {"type": "string"},
-                    "customerContact": {"type": "string"},
-                    "documentS3Url": {"type": "string"},
+                    "customerContact": {
+                        "type": "string",
+                        "description": "Teléfono, WhatsApp o email real informado por el cliente (NUNCA usar el chatId).",
+                    },
                     "observations": {"type": "string"},
                 },
                 "required": ["idempotencyKey", "chatId", "motorbikeId", "customerAccepted"],
@@ -83,12 +107,18 @@ SALES_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+# Ventana deslizante de historial: los datos críticos (moto, cuotas, DNI, sueldo, catálogo)
+# viven en `DealDraft` + system prompt, así que 6 mensajes (3 intercambios) alcanzan y reducen tokens.
+HISTORY_WINDOW_MESSAGES = 6
+
+
 def make_agent_reasoning_node(llm: SalesLlmPort):
     async def agent_reasoning_node(state: SalesWorkflowState) -> dict:
         session = state["session"]
         llm_messages = list(state["llm_messages"])
 
         # Inicializa el buffer de mensajes en el primer paso del turno
+        # (prefijo estático 100% constante arriba para maximizar KV prefix caching + ventana de 6 mensajes)
         if not llm_messages:
             system_prompt = build_sales_system_prompt(
                 chat_id=session.chat_id,
@@ -97,9 +127,10 @@ def make_agent_reasoning_node(llm: SalesLlmPort):
                 net_salary_ars=session.net_salary_ars,
                 document_s3_url=session.document_s3_url,
                 last_vision_summary=session.last_vision_summary,
+                deal=session.deal,
             )
             llm_messages.append({"role": "system", "content": system_prompt})
-            for m in session.messages[-16:]:
+            for m in session.messages[-HISTORY_WINDOW_MESSAGES:]:
                 llm_messages.append({"role": m.role, "content": m.content})
             llm_messages.append({"role": "user", "content": state["user_message"]})
 
@@ -110,20 +141,58 @@ def make_agent_reasoning_node(llm: SalesLlmPort):
         missing_fields: list[str] = []
 
         if step.tool_calls:
-            # Si el LLM intenta crear un anuncio de venta, verificamos identidad en state O en args
+            # Si el LLM intenta crear un anuncio de venta, verificamos identidad + contacto real en state O en args
             for tc in step.tool_calls:
                 if tc.name == "create_sales_lead":
                     arg_name = tc.arguments.get("customerName")
                     arg_dni = tc.arguments.get("customerDni")
+                    arg_contact = tc.arguments.get("customerContact")
                     if arg_name and str(arg_name).strip():
                         customer_name = str(arg_name).strip()
                     if arg_dni and str(arg_dni).strip():
                         customer_dni = str(arg_dni).replace(".", "").strip()
 
+                    effective_contact = (
+                        str(arg_contact).strip()
+                        if _is_valid_contact(str(arg_contact) if arg_contact else None)
+                        else session.deal.customer_contact
+                    )
+
                     if not customer_name:
                         missing_fields.append("nombre")
                     if not customer_dni:
                         missing_fields.append("dni")
+                    if not _is_valid_contact(effective_contact):
+                        missing_fields.append("contacto")
+
+                    # Si es financiación propia de la agencia (cuotas sin tarjeta), exigir recibo subido en S3
+                    req_installments = tc.arguments.get("installments")
+                    req_fin_type = str(
+                        tc.arguments.get("financingType")
+                        or session.deal.financing_type
+                        or "AGENCY_FINANCING"
+                    ).upper()
+                    is_agency_financing = (
+                        req_installments is not None
+                        and int(req_installments) > 0
+                        and req_fin_type != "CREDIT_CARD"
+                    )
+                    # Guardrail estricto: financiación propia requiere BOLETA DE SUELDO verificada (S3 + sueldo neto);
+                    # tarjeta de crédito o contado pasan sin recibo de sueldo.
+                    if is_agency_financing and (
+                        not session.document_s3_url or session.net_salary_ars is None
+                    ):
+                        missing_fields.append("recibo_sueldo")
+
+                    # Guardamos contacto válido en sesión por si el guardrail frena solo por el recibo
+                    if _is_valid_contact(effective_contact) and effective_contact != session.deal.customer_contact:
+                        session = session.model_copy(
+                            update={
+                                "deal": session.deal.model_copy(
+                                    update={"customer_contact": effective_contact}
+                                )
+                            }
+                        )
 
             llm_messages.append(
                 {
@@ -143,6 +212,7 @@ def make_agent_reasoning_node(llm: SalesLlmPort):
                 }
             )
             return {
+                "session": session,
                 "llm_messages": llm_messages,
                 "pending_tool_calls": step.tool_calls,
                 "customer_name": customer_name,

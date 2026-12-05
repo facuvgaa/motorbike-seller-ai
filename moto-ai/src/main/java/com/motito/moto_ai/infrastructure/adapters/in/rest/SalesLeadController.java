@@ -21,6 +21,7 @@ import com.motito.moto_ai.application.commands.ReviewSalesLeadCommand;
 import com.motito.moto_ai.application.commands.ReviewSalesLeadCommand.Decision;
 import com.motito.moto_ai.application.commands.ReviewSalesLeadUseCase;
 import com.motito.moto_ai.application.queries.GetSalesLeadsUseCase;
+import com.motito.moto_ai.domain.models.FinancingPlan.FinancingType;
 import com.motito.moto_ai.domain.models.SalesLead;
 import com.motito.moto_ai.domain.models.SalesLead.SalesLeadStatus;
 
@@ -72,6 +73,7 @@ public class SalesLeadController {
                 body.chatId(),
                 body.motorbikeId(),
                 body.installments(),
+                body.financingType(),
                 body.downPaymentArs(),
                 body.netSalaryArs(),
                 Boolean.TRUE.equals(body.includeRegistrationInFinancing()),
@@ -98,6 +100,7 @@ public class SalesLeadController {
             String chatId,
             Long motorbikeId,
             Integer installments,
+            FinancingType financingType,
             BigDecimal downPaymentArs,
             BigDecimal netSalaryArs,
             Boolean includeRegistrationInFinancing,

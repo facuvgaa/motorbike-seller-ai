@@ -14,6 +14,13 @@ export interface GatewayConfig {
   sellAiBaseUrl: string;
   hitlBaseUrl: string;
   motoAiBaseUrl: string;
+  clientsAuthDbUrl: string;
+  closersAuthDbUrl: string;
+  clientJwtSecret: string;
+  closerJwtSecret: string;
+  defaultCloserEmail: string;
+  defaultCloserPassword: string;
+  defaultCloserName: string;
 }
 
 export function loadConfig(): GatewayConfig {
@@ -25,5 +32,18 @@ export function loadConfig(): GatewayConfig {
     sellAiBaseUrl: (process.env.SELL_AI_BASE_URL ?? "http://localhost:8003").replace(/\/$/, ""),
     hitlBaseUrl: (process.env.HITL_BASE_URL ?? "http://localhost:8004").replace(/\/$/, ""),
     motoAiBaseUrl: (process.env.MOTO_AI_BASE_URL ?? "http://localhost:8080").replace(/\/$/, ""),
+    clientsAuthDbUrl:
+      process.env.CLIENTS_AUTH_DB_URL ??
+      "postgresql://clients_auth_admin:clients_secret_123@localhost:5433/clients_auth_db",
+    closersAuthDbUrl:
+      process.env.CLOSERS_AUTH_DB_URL ??
+      "postgresql://closers_auth_admin:closers_secret_123@localhost:5434/closers_auth_db",
+    clientJwtSecret:
+      process.env.CLIENT_JWT_SECRET ?? "dev-client-jwt-secret-super-seguro-2026",
+    closerJwtSecret:
+      process.env.CLOSER_JWT_SECRET ?? "dev-closer-jwt-secret-diferente-2026",
+    defaultCloserEmail: process.env.DEFAULT_CLOSER_EMAIL ?? "closer@motobike.com",
+    defaultCloserPassword: process.env.DEFAULT_CLOSER_PASSWORD ?? "Closer123!",
+    defaultCloserName: process.env.DEFAULT_CLOSER_NAME ?? "Facu Closer",
   };
 }

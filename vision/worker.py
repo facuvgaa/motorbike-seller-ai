@@ -13,12 +13,19 @@ from vision.infrastructure.adapters.minio.s3_storage_adapter import (
     S3ImageStorageAdapter,
 )
 from vision.infrastructure.config import Settings
+from vision.infrastructure.observability.langfuse_tracker import langfuse_tracker
 
 logging.basicConfig(level=logging.INFO)
 
 
 async def main() -> None:
     settings = Settings()
+    langfuse_tracker.configure(
+        public_key=settings.langfuse_public_key,
+        secret_key=settings.langfuse_secret_key,
+        base_url=settings.resolved_langfuse_base_url,
+        environment=settings.langfuse_environment,
+    )
     storage = S3ImageStorageAdapter(
         bucket=settings.s3_bucket,
         region=settings.aws_region,
@@ -53,6 +60,7 @@ async def main() -> None:
         await consumer.run()
     finally:
         await publisher.stop()
+        langfuse_tracker.flush()
 
 
 if __name__ == "__main__":

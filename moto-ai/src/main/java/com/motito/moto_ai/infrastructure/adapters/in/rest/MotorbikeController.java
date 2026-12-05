@@ -12,6 +12,7 @@ import com.motito.moto_ai.application.queries.CalculateFinancingQuery;
 import com.motito.moto_ai.application.queries.CalculateFinancingUseCase;
 import com.motito.moto_ai.application.queries.SearchMotorbikesQuery;
 import com.motito.moto_ai.application.queries.SearchMotorbikesUseCase;
+import com.motito.moto_ai.domain.models.FinancingPlan.FinancingType;
 import com.motito.moto_ai.domain.models.FinancingQuote;
 import com.motito.moto_ai.domain.models.Motorbike;
 
@@ -47,6 +48,7 @@ public class MotorbikeController {
     public FinancingQuote calculateFinancing(
             @RequestParam Long motorbikeId,
             @RequestParam int installments,
+            @RequestParam(defaultValue = "AGENCY_FINANCING") FinancingType financingType,
             @RequestParam(required = false) BigDecimal downPaymentArs,
             @RequestParam(required = false) BigDecimal netSalaryArs,
             @RequestParam(defaultValue = "false") boolean includeRegistrationInFinancing
@@ -55,6 +57,7 @@ public class MotorbikeController {
                 new CalculateFinancingQuery(
                         motorbikeId,
                         installments,
+                        financingType,
                         downPaymentArs,
                         netSalaryArs,
                         includeRegistrationInFinancing

@@ -12,10 +12,14 @@
     "@fastify/cors": "^11.1.0",
     "@fastify/multipart": "^9.3.0",
     "dotenv": "^16.5.0",
-    "fastify": "^5.4.0"
+    "fastify": "^5.4.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4"

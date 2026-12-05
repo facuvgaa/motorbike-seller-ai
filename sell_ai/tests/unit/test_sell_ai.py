@@ -134,7 +134,6 @@ async def test_guardrail_blocks_create_sales_lead_when_name_and_dni_are_missing(
     memory = FakeSessionMemory()
     repo = FakeConversationRepo()
     catalog = FakeCatalog()
-    # El LLM intenta reservar directamente SIN nombre ni DNI
     llm = SequenceFakeLlm(
         [
             LlmStepResponse(
@@ -231,12 +230,12 @@ async def test_react_cycle_with_valid_identity_creates_lead_and_archives_to_post
                             "motorbikeId": 1,
                             "installments": 12,
                             "customerAccepted": True,
+                            "customerContact": "+5491155551234",
                             "observations": "Aceptó 12 cuotas",
                         },
                     )
                 ]
             ),
-            # Ronda 2 (tras mcp_tools_node): LLM responde al cliente con el código
             LlmStepResponse(
                 content="¡Listo Martín! Generé tu reserva VTA-2026-ABC123 para revisión de un asesor."
             ),
@@ -255,7 +254,8 @@ async def test_react_cycle_with_valid_identity_creates_lead_and_archives_to_post
                 doc_type="DNI",
                 es_legible=True,
                 confidence=0.99,
-                resumen="DNI frente de Martín Fernández.",
+                resumen="DNI + boleta de sueldo de Martín Fernández.",
+                net_salary_ars=1727750.99,
                 customer_name="Martín Fernández",
                 customer_dni="38456789",
             ),
@@ -385,3 +385,201 @@ def test_fastapi_routes_health_and_chat():
     )
     assert resp.status_code == 200
     assert resp.json()["chat_id"] == "chat-7"
+
+
+async def test_deal_draft_persists_quote_across_turns_and_injects_into_prompt():
+    memory = FakeSessionMemory()
+    repo = FakeConversationRepo()
+    notifier = FakeNotifier()
+
+    class RichFakeCatalog(FakeCatalog):
+        async def calculate_financing(self, **kwargs):
+            return {
+                "motorbikeId": 1,
+                "motorbikeLabel": "Honda Wave 110S (2026)",
+                "listPriceArs": 2950000.0,
+                "financingType": "AGENCY_FINANCING",
+                "installments": 6,
+                "downPaymentArs": 590000.0,
+                "includeRegistrationInFinancing": False,
+                "monthlyInstallmentArs": 421500.0,
+                "onRoadPriceArs": 3236750.0,
+                "totalCashUpfrontArs": 876750.0,
+                "eligibility": "SALARY_NOT_PROVIDED",
+            }
+
+    captured_system_prompts: list[str] = []
+
+    class CapturingLlm(SalesLlmPort):
+        def __init__(self, responses: list[LlmStepResponse]) -> None:
+            self._responses = list(responses)
+
+        async def reason_step(self, messages, tools) -> LlmStepResponse:
+            captured_system_prompts.append(messages[0]["content"])
+            return self._responses.pop(0)
+
+    llm = CapturingLlm(
+        [
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-calc",
+                        name="calculate_financing",
+                        arguments={
+                            "motorbikeId": 1,
+                            "installments": 6,
+                            "financingType": "AGENCY_FINANCING",
+                            "downPaymentArs": 590000,
+                        },
+                    )
+                ]
+            ),
+            LlmStepResponse(content="En 6 cuotas te queda $421.500/mes."),
+            LlmStepResponse(content="Perfecto, cerramos!"),
+        ]
+    )
+    workflow = LangGraphSalesWorkflowAdapter(llm=llm, catalog=RichFakeCatalog())
+    uc = HandleSalesTurnUseCase(memory, repo, workflow, notifier)
+
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-deal", user_message="cotizame la wave en 6"))
+    saved = await memory.get("chat-deal")
+    assert saved is not None
+    assert saved.deal.motorbike_id == 1
+    assert saved.deal.installments == 6
+    assert saved.deal.financing_type == "AGENCY_FINANCING"
+    assert saved.deal.monthly_installment_ars == 421500.0
+
+    # Turno 2: el system prompt ya incluye la Ficha viva con motorbikeId=1 y 6 cuotas
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-deal", user_message="dale cerramos"))
+    assert "motorbikeId=1 (Honda Wave 110S (2026)" in captured_system_prompts[-1]
+    assert "cuotas=6" in captured_system_prompts[-1]
+
+
+async def test_guardrail_blocks_fake_chat_id_as_contact_and_ignores_hallucinated_salary():
+    memory = FakeSessionMemory()
+    repo = FakeConversationRepo()
+    notifier = FakeNotifier()
+
+    seen_salaries: list[float | None] = []
+
+    class SalarySpyCatalog(FakeCatalog):
+        async def calculate_financing(self, **kwargs):
+            seen_salaries.append(kwargs.get("net_salary_ars"))
+            return {"motorbikeId": 1, "monthlyInstallmentArs": 421500.0, "eligibility": "SALARY_NOT_PROVIDED"}
+
+    catalog = SalarySpyCatalog()
+    llm = SequenceFakeLlm(
+        [
+            # Turno 1: LLM intenta inventar netSalaryArs=150000 sin boleta en sesión
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-sal",
+                        name="calculate_financing",
+                        arguments={
+                            "motorbikeId": 1,
+                            "installments": 6,
+                            "financingType": "AGENCY_FINANCING",
+                            "netSalaryArs": 150000,
+                        },
+                    )
+                ]
+            ),
+            LlmStepResponse(content="La cuota es $421.500; subí tu boleta para validar."),
+            # Turno 2: LLM intenta crear lead poniendo chatId como contacto
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-lead-bad-contact",
+                        name="create_sales_lead",
+                        arguments={
+                            "idempotencyKey": "k-1",
+                            "chatId": "chat-guard",
+                            "motorbikeId": 1,
+                            "installments": 6,
+                            "customerAccepted": True,
+                            "customerName": "Walter Vega",
+                            "customerDni": "40274643",
+                            "customerContact": "chat-guard",
+                        },
+                    )
+                ]
+            ),
+        ]
+    )
+    workflow = LangGraphSalesWorkflowAdapter(llm=llm, catalog=catalog)
+    uc = HandleSalesTurnUseCase(memory, repo, workflow, notifier)
+
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-guard", user_message="cotizame en 6"))
+    assert seen_salaries == [None]  # Ignoró el sueldo inventado por el LLM
+
+    reply2 = await uc.execute(HandleSalesTurnCommand(chat_id="chat-guard", user_message="cerramos"))
+    assert catalog.created_leads == []  # Bloqueó create_sales_lead por contacto falso
+    assert "teléfono" in reply2.reply.lower() or "whatsapp" in reply2.reply.lower()
+
+
+async def test_guardrail_blocks_agency_financing_lead_without_salary_document():
+    memory = FakeSessionMemory()
+    repo = FakeConversationRepo()
+    catalog = FakeCatalog()
+    llm = SequenceFakeLlm(
+        [
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-agency-no-pdf",
+                        name="create_sales_lead",
+                        arguments={
+                            "idempotencyKey": "k-no-pdf",
+                            "chatId": "chat-no-pdf",
+                            "motorbikeId": 2,
+                            "installments": 12,
+                            "financingType": "AGENCY_FINANCING",
+                            "customerAccepted": True,
+                            "customerName": "Walter Vega",
+                            "customerDni": "40274642",
+                            "customerContact": "381417005",
+                        },
+                    )
+                ]
+            ),
+            # Con tarjeta de crédito SÍ debe permitir sin recibo de sueldo
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-card-ok",
+                        name="create_sales_lead",
+                        arguments={
+                            "idempotencyKey": "k-card-ok",
+                            "chatId": "chat-no-pdf",
+                            "motorbikeId": 2,
+                            "installments": 12,
+                            "financingType": "CREDIT_CARD",
+                            "customerAccepted": True,
+                            "customerName": "Walter Vega",
+                            "customerDni": "40274642",
+                            "customerContact": "381417005",
+                        },
+                    )
+                ]
+            ),
+            LlmStepResponse(content="¡Listo Walter! Reserva VTA-2026-ABC123 confirmada con tarjeta."),
+        ]
+    )
+    workflow = LangGraphSalesWorkflowAdapter(llm=llm, catalog=catalog)
+    uc = HandleSalesTurnUseCase(memory, repo, workflow, FakeNotifier())
+
+    r1 = await uc.execute(
+        HandleSalesTurnCommand(
+            chat_id="chat-no-pdf",
+            user_message="mi nombre es Walter Vega, dni 40274642, tel 381417005, ya te paso el archivo",
+        )
+    )
+    assert catalog.created_leads == []
+    assert "recibo de sueldo" in r1.reply.lower()
+
+    r2 = await uc.execute(
+        HandleSalesTurnCommand(chat_id="chat-no-pdf", user_message="mejor la saco con tarjeta en 12")
+    )
+    assert len(catalog.created_leads) == 1
+    assert r2.sales_lead_code == "VTA-2026-ABC123"

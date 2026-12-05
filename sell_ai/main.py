@@ -27,6 +27,7 @@ from sell_ai.infrastructure.adapters.redis.redis_session_memory_adapter import (
 )
 from sell_ai.infrastructure.api.routes import router
 from sell_ai.infrastructure.config import Settings
+from sell_ai.infrastructure.observability.langfuse_tracker import langfuse_tracker
 from sell_ai.infrastructure.workflows.langgraph_sales_workflow_adapter import (
     LangGraphSalesWorkflowAdapter,
 )
@@ -37,6 +38,12 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = Settings()
+    langfuse_tracker.configure(
+        public_key=settings.langfuse_public_key,
+        secret_key=settings.langfuse_secret_key,
+        base_url=settings.resolved_langfuse_base_url,
+        environment=settings.langfuse_environment,
+    )
     sse_hub = SseChatHub()
 
     session_memory = RedisSessionMemoryAdapter(
@@ -80,6 +87,7 @@ async def lifespan(app: FastAPI):
         topic=settings.kafka_vision_results_topic,
         group_id=settings.kafka_sell_group_id,
         use_case=handle_turn_uc,
+        sse_hub=sse_hub,
     )
     consumer_task = asyncio.create_task(consumer.run())
 
@@ -99,6 +107,7 @@ async def lifespan(app: FastAPI):
             pass
         await notifier.stop()
         await session_memory.close()
+        langfuse_tracker.flush()
 
 
 app = FastAPI(title="Motobike Sell-AI Service", lifespan=lifespan)

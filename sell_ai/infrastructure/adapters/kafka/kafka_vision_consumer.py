@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from typing import Any
@@ -7,6 +8,8 @@ from aiokafka import AIOKafkaConsumer
 from sell_ai.application.commands.command import HandleSalesTurnCommand
 from sell_ai.application.use_case.handle_sales_turn import HandleSalesTurnUseCase
 from sell_ai.domain.models.chat_model import VisionContext
+from sell_ai.infrastructure.adapters.kafka.kafka_reply_producer_adapter import SseChatHub
+from sell_ai.infrastructure.workflows.streaming import bind_stream_queue
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +23,7 @@ class KafkaVisionResultsConsumer:
         topic: str,
         group_id: str,
         use_case: HandleSalesTurnUseCase,
+        sse_hub: SseChatHub | None = None,
     ) -> None:
         self._consumer = AIOKafkaConsumer(
             topic,
@@ -28,6 +32,7 @@ class KafkaVisionResultsConsumer:
             auto_offset_reset="earliest",
         )
         self._use_case = use_case
+        self._sse_hub = sse_hub
 
     @staticmethod
     def parse_vision_event(raw_bytes: bytes) -> HandleSalesTurnCommand | None:
@@ -39,13 +44,22 @@ class KafkaVisionResultsConsumer:
         status = payload.get("status")
         analysis = payload.get("analysis") or {}
         if status != "OK" or not analysis:
+            err_msg = payload.get("error_message") or "No se pudo analizar el archivo."
+            logger.warning(
+                "vision.results con status=%s chat_id=%s event_id=%s error=%s",
+                status,
+                chat_id,
+                payload.get("event_id", ""),
+                err_msg,
+            )
             vision_ctx = VisionContext(
                 event_id=payload.get("event_id", ""),
                 image_id=payload.get("image_id", ""),
-                doc_type="NO_LEGIBLE",
+                doc_type="ERROR",
                 es_legible=False,
                 confidence=0.0,
-                resumen=payload.get("error_message") or "No se pudo analizar el archivo.",
+                resumen=err_msg,
+                error_message=err_msg,
             )
         else:
             boleta = analysis.get("boleta_sueldo") or {}
@@ -82,7 +96,34 @@ class KafkaVisionResultsConsumer:
                     command = self.parse_vision_event(msg.value)
                     if command is None:
                         continue
-                    reply = await self._use_case.execute(command)
+                    if self._sse_hub is not None:
+                        await self._sse_hub.publish_event(
+                            command.chat_id,
+                            "status",
+                            {"text": "Documento analizado, preparando respuesta..."},
+                        )
+                        stream_queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = (
+                            asyncio.Queue()
+                        )
+
+                        async def _forward_stream(cid: str = command.chat_id) -> None:
+                            assert self._sse_hub is not None
+                            while True:
+                                item = await stream_queue.get()
+                                if item is None:
+                                    break
+                                ev_name, ev_payload = item
+                                await self._sse_hub.publish_event(cid, ev_name, ev_payload)
+
+                        forwarder = asyncio.create_task(_forward_stream())
+                        try:
+                            with bind_stream_queue(stream_queue):
+                                reply = await self._use_case.execute(command)
+                        finally:
+                            await stream_queue.put(None)
+                            await forwarder
+                    else:
+                        reply = await self._use_case.execute(command)
                     logger.info(
                         "Respondido chat_id=%s lead=%s completed=%s",
                         reply.chat_id,

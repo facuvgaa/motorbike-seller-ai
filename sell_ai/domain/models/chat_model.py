@@ -24,7 +24,26 @@ class VisionContext(BaseModel):
     moto_modelo: str | None = None
     customer_name: str | None = None
     customer_dni: str | None = None
+    error_message: str | None = None
     raw_data: dict[str, Any] = Field(default_factory=dict)
+
+
+class DealDraft(BaseModel):
+    """Ficha viva de la operación en curso (working memory persistida en Redis)."""
+
+    motorbike_id: int | None = None
+    motorbike_label: str | None = None
+    list_price_ars: float | None = None
+    financing_type: str | None = None
+    installments: int | None = None
+    down_payment_ars: float | None = None
+    include_registration_in_financing: bool | None = None
+    monthly_installment_ars: float | None = None
+    on_road_price_ars: float | None = None
+    total_cash_upfront_ars: float | None = None
+    eligibility: str | None = None
+    customer_contact: str | None = None
+    catalog_seen: dict[int, str] = Field(default_factory=dict)
 
 
 class ConversationSession(BaseModel):
@@ -37,6 +56,7 @@ class ConversationSession(BaseModel):
     net_salary_ars: float | None = None
     document_s3_url: str | None = None
     last_vision_summary: str | None = None
+    deal: DealDraft = Field(default_factory=DealDraft)
     sales_lead_code: str | None = None
     status: Literal["ACTIVE", "COMPLETED"] = "ACTIVE"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

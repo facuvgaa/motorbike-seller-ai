@@ -1,6 +1,6 @@
 import asyncio
 from collections import defaultdict
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 from aiokafka import AIOKafkaProducer
 
@@ -9,17 +9,25 @@ from sell_ai.domain.ports.chat_notifier_port import ChatNotifierPort
 
 
 class SseChatHub:
-    """Hub SSE en memoria para empujar respuestas en tiempo real al Front por chat_id."""
+    """Hub SSE en memoria para empujar eventos (`status`, `token`, `reply`) al Front por chat_id."""
 
     def __init__(self) -> None:
-        self._queues: dict[str, list[asyncio.Queue[ChatReply]]] = defaultdict(list)
+        self._queues: dict[str, list[asyncio.Queue[tuple[str, dict[str, Any]]]]] = defaultdict(list)
+
+    async def publish_event(
+        self,
+        chat_id: str,
+        event_name: str,
+        payload: dict[str, Any],
+    ) -> None:
+        for queue in list(self._queues.get(chat_id, [])):
+            await queue.put((event_name, payload))
 
     async def publish(self, reply: ChatReply) -> None:
-        for queue in list(self._queues.get(reply.chat_id, [])):
-            await queue.put(reply)
+        await self.publish_event(reply.chat_id, "reply", reply.model_dump(mode="json"))
 
-    async def subscribe(self, chat_id: str) -> AsyncGenerator[ChatReply, None]:
-        queue: asyncio.Queue[ChatReply] = asyncio.Queue()
+    async def subscribe(self, chat_id: str) -> AsyncGenerator[tuple[str, dict[str, Any]], None]:
+        queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
         self._queues[chat_id].append(queue)
         try:
             while True:

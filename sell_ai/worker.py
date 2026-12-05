@@ -21,6 +21,7 @@ from sell_ai.infrastructure.adapters.redis.redis_session_memory_adapter import (
     RedisSessionMemoryAdapter,
 )
 from sell_ai.infrastructure.config import Settings
+from sell_ai.infrastructure.observability.langfuse_tracker import langfuse_tracker
 from sell_ai.infrastructure.workflows.langgraph_sales_workflow_adapter import (
     LangGraphSalesWorkflowAdapter,
 )
@@ -30,6 +31,12 @@ logging.basicConfig(level=logging.INFO)
 
 async def main() -> None:
     settings = Settings()
+    langfuse_tracker.configure(
+        public_key=settings.langfuse_public_key,
+        secret_key=settings.langfuse_secret_key,
+        base_url=settings.resolved_langfuse_base_url,
+        environment=settings.langfuse_environment,
+    )
     session_memory = RedisSessionMemoryAdapter(
         redis_url=settings.redis_url,
         ttl_seconds=settings.redis_session_ttl_seconds,
@@ -71,6 +78,7 @@ async def main() -> None:
     finally:
         await notifier.stop()
         await session_memory.close()
+        langfuse_tracker.flush()
 
 
 if __name__ == "__main__":

@@ -26,8 +26,9 @@ public class CalculateFinancingService implements CalculateFinancingUseCase {
     public FinancingQuote execute(CalculateFinancingQuery query) {
         Motorbike bike = motorbikeRepository.findById(query.motorbikeId())
                 .orElseThrow(() -> new MotorbikeNotFoundException(query.motorbikeId()));
-        FinancingPlan plan = planRepository.findActiveByInstallments(query.installments())
-                .orElseThrow(() -> new FinancingPlanNotFoundException(query.installments()));
+        var type = query.resolvedFinancingType();
+        FinancingPlan plan = planRepository.findActiveByFinancingTypeAndInstallments(type, query.installments())
+                .orElseThrow(() -> new FinancingPlanNotFoundException(type, query.installments()));
 
         return FinancingCalculator.calculate(
                 bike,

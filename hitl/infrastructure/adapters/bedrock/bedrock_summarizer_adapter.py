@@ -5,6 +5,7 @@ from openai import AsyncOpenAI
 from hitl.domain.models.bitacora_model import AiSummary, BitacoraEntry
 from hitl.domain.ports.chat_summarizer_port import ChatSummarizerPort
 from hitl.domain.prompts.summary_prompt import build_bitacora_summary_prompt
+from hitl.infrastructure.observability.langfuse_tracker import langfuse_tracker
 
 
 class BedrockChatSummarizerAdapter(ChatSummarizerPort):
@@ -34,24 +35,43 @@ class BedrockChatSummarizerAdapter(ChatSummarizerPort):
             ensure_ascii=False,
         )
 
-        response = await self._client.chat.completions.create(
-            model=self._model,
-            temperature=0.0,
-            messages=[
-                {"role": "system", "content": self._system_prompt},
-                {
-                    "role": "user",
-                    "content": (
-                        f"Datos de la oportunidad:\n{lead_snapshot}\n\n"
-                        f"Historial del chat:\n{transcript}"
-                    ),
-                },
-            ],
-        )
+        messages = [
+            {"role": "system", "content": self._system_prompt},
+            {
+                "role": "user",
+                "content": (
+                    f"Datos de la oportunidad:\n{lead_snapshot}\n\n"
+                    f"Historial del chat:\n{transcript}"
+                ),
+            },
+        ]
 
-        raw = response.choices[0].message.content or "{}"
-        cleaned = self._strip_markdown_fences(raw)
-        return AiSummary.model_validate_json(cleaned)
+        with langfuse_tracker.trace_summary_generation(
+            chat_id=entry.chat_id,
+            lead_code=entry.code,
+            model=self._model,
+            messages=messages,
+        ) as gen:
+            response = await self._client.chat.completions.create(
+                model=self._model,
+                temperature=0.0,
+                messages=messages,
+            )
+
+            raw = response.choices[0].message.content or "{}"
+            cleaned = self._strip_markdown_fences(raw)
+            parsed = AiSummary.model_validate_json(cleaned)
+
+            usage = getattr(response, "usage", None)
+            langfuse_tracker.record_usage(
+                observation=gen,
+                model=self._model,
+                output=parsed.model_dump(mode="json"),
+                prompt_tokens=getattr(usage, "prompt_tokens", None) if usage else None,
+                completion_tokens=getattr(usage, "completion_tokens", None) if usage else None,
+                total_tokens=getattr(usage, "total_tokens", None) if usage else None,
+            )
+            return parsed
 
     @staticmethod
     def _strip_markdown_fences(text: str) -> str:

@@ -5,6 +5,7 @@ from aiokafka import AIOKafkaConsumer
 from vision.application.commands.command import AnalyzeImageCommand
 from vision.application.use_case.analyze_image import AnalyzeImageUseCase
 from vision.domain.models.vision_events import VisionRequestedEvent
+from vision.infrastructure.observability.langfuse_tracker import langfuse_tracker
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,27 @@ class KafkaVisionConsumer:
                     continue
 
                 command = AnalyzeImageCommand.from_event(event)
-                result = await self._use_case.execute(command)
+                with langfuse_tracker.trace_vision_job(
+                    chat_id=event.chat_id,
+                    event_id=event.event_id,
+                    image_id=event.image_id,
+                    mime_type=event.mime_type,
+                    user_message=event.user_message,
+                ) as span:
+                    result = await self._use_case.execute(command)
+                    if result.status == "OK":
+                        span.update(
+                            output={
+                                "status": result.status,
+                                "doc_type": result.analysis.doc_type if result.analysis else None,
+                            }
+                        )
+                    else:
+                        span.update(
+                            level="ERROR",
+                            status_message=result.error_message,
+                            output={"status": result.status, "error": result.error_message},
+                        )
                 logger.info(
                     "Procesado event_id=%s chat_id=%s status=%s",
                     result.event_id,

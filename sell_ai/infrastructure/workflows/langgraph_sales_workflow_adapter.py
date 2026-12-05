@@ -8,6 +8,7 @@ from sell_ai.domain.models.chat_model import (
 from sell_ai.domain.ports.moto_catalog_port import MotoCatalogPort
 from sell_ai.domain.ports.sales_llm_port import SalesLlmPort
 from sell_ai.domain.ports.sales_workflow_port import SalesWorkflowPort
+from sell_ai.infrastructure.observability.langfuse_tracker import langfuse_tracker
 from sell_ai.infrastructure.workflows.nodes.agent_reasoning_node import (
     make_agent_reasoning_node,
 )
@@ -112,12 +113,24 @@ class LangGraphSalesWorkflowAdapter(SalesWorkflowPort):
             "reply_text": "",
             "sales_lead_code": session.sales_lead_code,
         }
-        final_state = await self._graph.ainvoke(initial)
-        updated_session: ConversationSession = final_state["session"]
-        reply = ChatReply(
-            chat_id=updated_session.chat_id,
-            reply=final_state["reply_text"],
-            sales_lead_code=final_state["sales_lead_code"],
-            conversation_completed=updated_session.status == "COMPLETED",
-        )
-        return updated_session, reply
+        with langfuse_tracker.trace_sales_turn(
+            chat_id=session.chat_id,
+            user_message=user_message or "",
+            has_vision=vision_context is not None,
+        ) as span:
+            final_state = await self._graph.ainvoke(initial)
+            updated_session: ConversationSession = final_state["session"]
+            reply = ChatReply(
+                chat_id=updated_session.chat_id,
+                reply=final_state["reply_text"],
+                sales_lead_code=final_state["sales_lead_code"],
+                conversation_completed=updated_session.status == "COMPLETED",
+            )
+            span.update(
+                output={
+                    "reply": reply.reply,
+                    "sales_lead_code": reply.sales_lead_code,
+                    "conversation_completed": reply.conversation_completed,
+                }
+            )
+            return updated_session, reply
