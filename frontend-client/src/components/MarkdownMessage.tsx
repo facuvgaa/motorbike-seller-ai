@@ -15,10 +15,10 @@ export function MarkdownMessage({ content }: MarkdownMessageProps) {
             <h1 className="mt-2 text-base font-bold text-white">{children}</h1>
           ),
           h2: ({ children }) => (
-            <h2 className="mt-2 text-sm font-bold text-emerald-300">{children}</h2>
+            <h2 className="mt-2 text-sm font-bold text-indigo-300">{children}</h2>
           ),
           h3: ({ children }) => (
-            <h3 className="mt-1.5 text-sm font-semibold text-emerald-200">
+            <h3 className="mt-1.5 text-sm font-semibold text-sky-200">
               {children}
             </h3>
           ),
@@ -35,7 +35,7 @@ export function MarkdownMessage({ content }: MarkdownMessageProps) {
           li: ({ children }) => <li className="leading-relaxed">{children}</li>,
           hr: () => <hr className="my-2 border-slate-700" />,
           code: ({ children }) => (
-            <code className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-xs text-emerald-300">
+            <code className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-xs text-indigo-200">
               {children}
             </code>
           ),

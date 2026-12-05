@@ -45,7 +45,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
     <div className="flex min-h-screen items-center justify-center bg-slate-950 p-4">
       <div className="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900/80 p-7 shadow-2xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-400/15 text-indigo-300">
             <Bike className="h-6 w-6" />
           </div>
           <h1 className="text-xl font-bold text-white">Motobike Concesionaria</h1>
@@ -63,7 +63,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
             }}
             className={`rounded-lg py-2 text-xs font-semibold transition ${
               mode === "login"
-                ? "bg-emerald-600 text-white"
+                ? "bg-indigo-500/85 text-white"
                 : "text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -77,7 +77,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
             }}
             className={`rounded-lg py-2 text-xs font-semibold transition ${
               mode === "register"
-                ? "bg-emerald-600 text-white"
+                ? "bg-indigo-500/85 text-white"
                 : "text-slate-400 hover:text-slate-200"
             }`}
           >
@@ -96,7 +96,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Nombre completo"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-400/70 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2.5">
@@ -107,7 +107,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
                     value={dni}
                     onChange={(e) => setDni(e.target.value)}
                     placeholder="DNI (opcional)"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-10 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-400/70 focus:outline-none"
                   />
                 </div>
                 <div className="relative">
@@ -117,7 +117,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="WhatsApp"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-10 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-400/70 focus:outline-none"
                   />
                 </div>
               </div>
@@ -132,7 +132,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="tu@email.com"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-400/70 focus:outline-none"
             />
           </div>
 
@@ -145,7 +145,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Contraseña (mín. 6 caracteres)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-500 focus:border-indigo-400/70 focus:outline-none"
             />
           </div>
 
@@ -158,7 +158,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
           <button
             type="submit"
             disabled={loading}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500/90 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
             {mode === "login" ? "Entrar al chat" : "Crear cuenta y entrar"}

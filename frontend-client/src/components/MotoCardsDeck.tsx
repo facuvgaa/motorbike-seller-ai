@@ -9,10 +9,10 @@ interface MotoCardsDeckProps {
 }
 
 const CATEGORY_ACCENT: Record<string, string> = {
-  CUB: "from-sky-500/20 to-cyan-500/5 border-sky-500/30 text-sky-300",
-  STREET: "from-emerald-500/20 to-teal-500/5 border-emerald-500/30 text-emerald-300",
-  ON_OFF: "from-amber-500/20 to-orange-500/5 border-amber-500/30 text-amber-300",
-  NAKED: "from-fuchsia-500/20 to-purple-500/5 border-fuchsia-500/30 text-fuchsia-300",
+  CUB: "from-sky-400/15 to-indigo-400/5 border-sky-400/20 text-sky-200",
+  STREET: "from-indigo-400/15 to-violet-400/5 border-indigo-400/20 text-indigo-200",
+  ON_OFF: "from-amber-300/15 to-orange-300/5 border-amber-300/20 text-amber-200",
+  NAKED: "from-fuchsia-400/15 to-purple-400/5 border-fuchsia-400/20 text-fuchsia-200",
 };
 
 export function MotoCardsDeck({ bikes, onQuickAction }: MotoCardsDeckProps) {
@@ -30,7 +30,7 @@ export function MotoCardsDeck({ bikes, onQuickAction }: MotoCardsDeckProps) {
         return (
           <div
             key={bike.id}
-            className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 transition hover:border-emerald-500/50"
+            className="flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/90 transition hover:border-indigo-400/40"
           >
             {/* Visual Banner */}
             <div className={`bg-gradient-to-br p-3.5 ${accent}`}>
@@ -38,7 +38,7 @@ export function MotoCardsDeck({ bikes, onQuickAction }: MotoCardsDeckProps) {
                 <span className="rounded-full bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-bold tracking-wider uppercase">
                   {bike.category}
                 </span>
-                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                <span className="rounded-full bg-indigo-400/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
                   {bike.stock} en stock
                 </span>
               </div>
@@ -69,7 +69,7 @@ export function MotoCardsDeck({ bikes, onQuickAction }: MotoCardsDeckProps) {
                 <p className="text-[10px] uppercase tracking-wider text-slate-500">
                   Estimado puesta en calle
                 </p>
-                <p className="text-base font-bold text-emerald-400">
+                <p className="text-base font-bold text-sky-300">
                   {formatArs(onRoadEst)}
                 </p>
               </div>
@@ -82,7 +82,7 @@ export function MotoCardsDeck({ bikes, onQuickAction }: MotoCardsDeckProps) {
                       `Quiero cotizar la ${bike.brand} ${bike.model} en 12 cuotas con patentamiento.`
                     )
                   }
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-indigo-400/50 hover:text-indigo-200"
                 >
                   <Calculator className="h-3 w-3" />
                   12 cuotas
@@ -94,7 +94,7 @@ export function MotoCardsDeck({ bikes, onQuickAction }: MotoCardsDeckProps) {
                       `Quiero cotizar la ${bike.brand} ${bike.model} en 18 cuotas financiando patentamiento.`
                     )
                   }
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-indigo-400/50 hover:text-indigo-200"
                 >
                   <Calculator className="h-3 w-3" />
                   18 cuotas
@@ -108,7 +108,7 @@ export function MotoCardsDeck({ bikes, onQuickAction }: MotoCardsDeckProps) {
                     `Me interesa reservar la ${bike.brand} ${bike.model}. ¿Qué necesitás para avanzar?`
                   )
                 }
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-500/85 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 Quiero esta moto

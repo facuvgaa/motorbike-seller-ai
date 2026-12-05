@@ -11,6 +11,7 @@
 ![React 19](https://img.shields.io/badge/React-19%20%7C%20Vite%20%7C%20Tailwind%20v4-61DAFB?logo=react&logoColor=black)
 ![Kafka](https://img.shields.io/badge/Apache%20Kafka-KRaft-231F20?logo=apachekafka&logoColor=white)
 ![Langfuse](https://img.shields.io/badge/Observability-Langfuse%20v5-7C3AED)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Router%20Model-FFD21E?logoColor=black)](https://huggingface.co/facuvgaa/qwen-intent-security-router-motorbike)
 
 **🇬🇧 English** | [🇪🇸 Español](./README.es.md)
 
@@ -123,7 +124,7 @@ Every microservice shares `session_id = chat_id`. A full 12-trace closed sale (`
 
 | Service | Stack | Port | Responsibility |
 | --- | --- | --- | --- |
-| **`routing/`** | Fine-tuned `Qwen2.5-1.5B-Instruct` (GGUF Q4_K_M) + Ollama | `11434` | Turn-1 intent classification (`CONSULTA_SIMPLE`, `COTIZACION`, `RECLAMO`, `ADVERSARIAL_O_EXTRACCION`) & prompt-injection firewall |
+| **`routing/`** | Fine-tuned [`Qwen2.5-1.5B-Instruct` (GGUF Q4_K_M)](https://huggingface.co/facuvgaa/qwen-intent-security-router-motorbike) + Ollama | `11434` | Turn-1 intent classification (`CONSULTA_SIMPLE`, `COTIZACION`, `RECLAMO`, `ADVERSARIAL_O_EXTRACCION`) & prompt-injection firewall (auto-downloaded from Hugging Face on first boot) |
 | **`gateway/`** | Node.js 24 · TypeScript · Fastify 5 · Vitest | `8000` | Single-entry BFF, isolated Dual-DB Auth (`scrypt` + separate Client/Closer JWT secrets & audiences), Turn-1 sticky routing, SSE proxy |
 | **`moto-ai/`** | Java 21 · Spring Boot 4.2 · Spring AI MCP Server (SSE) · JPA | `8080` | Motorbike catalog, French-system financing (`CREDIT_CARD` vs `AGENCY_FINANCING`), Argentine on-road registration costs, HITL sales leads with `PESSIMISTIC_WRITE` (`SELECT FOR UPDATE`) stock locking & strict `idempotencyKey` |
 | **`vision/`** | Python 3.12 · FastAPI · Kafka · MinIO/S3 · PyMuPDF | `8002` | Claim Check ingestion API + async Kafka worker rendering multi-page PDFs and extracting structured data via `qwen.qwen3-vl-235b-a22b-instruct` |
@@ -157,7 +158,7 @@ Every microservice shares `session_id = chat_id`. A full 12-trace closed sale (`
 - Docker Engine + Docker Compose v2
 - An AWS Bedrock Mantle API key (`BEDROCK_API_KEY`)
 - *(Optional)* [Langfuse](https://cloud.langfuse.com) keys for live tracing & USD cost dashboards
-- Fine-tuned router model file `routing/Qwen2.5-1.5B-Instruct.Q4_K_M.gguf`
+- The fine-tuned router model ([`facuvgaa/qwen-intent-security-router-motorbike`](https://huggingface.co/facuvgaa/qwen-intent-security-router-motorbike)) is **automatically pulled from Hugging Face** by Ollama on first startup (and cached in the `ollama_data` volume)
 
 ### 2. Configure Environment
 ```bash
