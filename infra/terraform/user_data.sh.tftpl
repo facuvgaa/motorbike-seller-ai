@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+exec > >(tee /var/log/motobike-init.log) 2>&1
+
+echo "[motobike-init] Iniciando provisión de servidor Ubuntu 24.04..."
+
+# 1. Swap de 4 GB para blindar RAM con Ollama + Kafka + Observabilidad
+if [[ ! -f /swapfile ]]; then
+  fallocate -l 4G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo "/swapfile none swap sw 0 0" >> /etc/fstab
+  sysctl -w vm.swappiness=10
+  echo "vm.swappiness=10" >> /etc/sysctl.conf
+fi
+
+# 2. Paquetes base + Firewall UFW + fail2ban + AWS CLI
+apt-get update -y
+apt-get install -y ca-certificates curl gnupg git ufw fail2ban unzip
+
+# Docker Engine + Docker Compose v2 oficial
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+chmod a+r /etc/apt/keyrings/docker.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  > /etc/apt/sources.list.d/docker.list
+apt-get update -y
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+usermod -aG docker ubuntu
+systemctl enable --now docker
+
+# AWS CLI v2 (para backup-postgres.sh hacia S3 usando IAM Instance Profile)
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+unzip -q /tmp/awscliv2.zip -d /tmp
+/tmp/aws/install
+rm -rf /tmp/aws /tmp/awscliv2.zip
+
+# 3. Endurecimiento de red local (UFW + fail2ban)
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw allow 443/udp
+ufw --force enable
+systemctl enable --now fail2ban
+
+# 4. Clonar repo en /opt/motobike
+if [[ ! -d /opt/motobike/.git ]]; then
+  git clone --branch main "https://github.com/${github_repo}.git" /opt/motobike
+  chown -R ubuntu:ubuntu /opt/motobike
+fi
+
+# 5. Cron diario 03:00 UTC para backups cifrados de las 3 DBs Postgres hacia S3
+cat <<'EOF' > /etc/cron.d/motobike-backup
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 3 * * * ubuntu /opt/motobike/infra/scripts/backup-postgres.sh >> /var/log/motobike-backup.log 2>&1
+EOF
+chmod 644 /etc/cron.d/motobike-backup
+touch /var/log/motobike-backup.log
+chown ubuntu:ubuntu /var/log/motobike-backup.log
+
+echo "[motobike-init] Provisión completa. Próximo paso: crear /opt/motobike/.env.prod y levantar docker compose."

@@ -1,0 +1,78 @@
+name: Deploy to AWS EC2
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Stack + Observability via SSH
+    runs-on: ubuntu-latest
+    # Solo despliega si CI terminó bien (o ejecución manual) y si el secret VPS_HOST está configurado
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    steps:
+      - name: Check deployment secrets
+        id: check
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [[ -z "$VPS_HOST" || -z "$VPS_SSH_KEY" ]]; then
+            echo "Secrets VPS_HOST / VPS_SSH_KEY no configurados todavía — omitiendo deploy automático."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pull latest GHCR images & restart stack on EC2
+        if: steps.check.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.2.1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER || 'ubuntu' }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          command_timeout: 10m
+          script_stop: true
+          script: |
+            set -euo pipefail
+            cd /opt/motobike
+
+            if [[ ! -f .env.prod ]]; then
+              echo "ERROR: Falta /opt/motobike/.env.prod en la EC2."
+              exit 1
+            fi
+
+            git fetch origin main
+            git reset --hard origin/main
+
+            docker compose -f docker-compose.prod.yml -f docker-compose.obs.yml --env-file .env.prod pull
+            docker compose -f docker-compose.prod.yml -f docker-compose.obs.yml --env-file .env.prod up -d --remove-orphans
+            docker image prune -f
+
+            docker compose -f docker-compose.prod.yml -f docker-compose.obs.yml ps
+
+      - name: Notify Slack
+        if: always() && steps.check.outputs.ready == 'true'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [[ -z "$SLACK_WEBHOOK_URL" ]]; then
+            echo "SLACK_WEBHOOK_URL no configurado en GitHub Secrets — omitiendo notificación."
+            exit 0
+          fi
+          ICON="✅"
+          [[ "$JOB_STATUS" != "success" ]] && ICON="🚨"
+          PAYLOAD=$(jq -n \
+            --arg text "${ICON} *Motobike Deploy (${JOB_STATUS})* — branch \`${GITHUB_REF_NAME}\` por *${GITHUB_ACTOR}* (<${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}|Ver logs>)" \
+            '{text: $text}')
+          curl -fsSL -X POST -H 'Content-type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK_URL"
