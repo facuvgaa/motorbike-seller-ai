@@ -60,7 +60,9 @@ class LangGraphSalesWorkflowAdapter(SalesWorkflowPort):
         graph = StateGraph(SalesWorkflowState)
         graph.add_node("enrich_vision", make_enrich_vision_node(self._s3_bucket))
         graph.add_node("ask_better_photo", ask_better_photo_node)
-        graph.add_node("agent_reasoning", make_agent_reasoning_node(self._llm))
+        graph.add_node(
+            "agent_reasoning", make_agent_reasoning_node(self._llm, self._catalog)
+        )
         graph.add_node("request_missing_identity", request_missing_identity_node)
         graph.add_node("mcp_tools", make_mcp_tools_node(self._catalog))
         graph.add_node("finalize_sale", finalize_sale_node)

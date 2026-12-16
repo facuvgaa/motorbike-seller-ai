@@ -1,7 +1,21 @@
-import { useState, type FormEvent } from "react";
-import { Bike, Loader2, Lock, Mail, Phone, User, CreditCard } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  Bike,
+  CreditCard,
+  KeyRound,
+  Loader2,
+  Lock,
+  Mail,
+  Phone,
+  User,
+} from "lucide-react";
 
-import { loginClient, registerClient } from "../services/clientApi";
+import {
+  fetchClientAuthConfig,
+  loginClient,
+  registerClient,
+  type ClientAuthConfig,
+} from "../services/clientApi";
 import type { ClientSession } from "../types/client";
 
 interface ClientAuthPageProps {
@@ -15,8 +29,18 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
   const [fullName, setFullName] = useState("");
   const [dni, setDni] = useState("");
   const [phone, setPhone] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [authConfig, setAuthConfig] = useState<ClientAuthConfig | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchClientAuthConfig()
+      .then(setAuthConfig)
+      .catch(() => {
+        // Si falla la consulta de config, el form sigue operando normalmente
+      });
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -32,6 +56,7 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
               fullName,
               dni: dni || undefined,
               phone: phone || undefined,
+              inviteCode: inviteCode.trim() || undefined,
             });
       onAuthenticated(session);
     } catch (err) {
@@ -88,6 +113,19 @@ export function ClientAuthPage({ onAuthenticated }: ClientAuthPageProps) {
         <form onSubmit={handleSubmit} className="space-y-3.5">
           {mode === "register" && (
             <>
+              {authConfig?.inviteCodeRequired && (
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-amber-400" />
+                  <input
+                    required
+                    type="text"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value)}
+                    placeholder="Código de invitación (Beta privada)"
+                    className="w-full rounded-xl border border-amber-500/50 bg-slate-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-400 focus:border-amber-400 focus:outline-none"
+                  />
+                </div>
+              )}
               <div className="relative">
                 <User className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-slate-500" />
                 <input

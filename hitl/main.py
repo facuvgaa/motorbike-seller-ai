@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from hitl.application.use_case.get_bitacora_detail import GetBitacoraDetailUseCase
 from hitl.application.use_case.list_bitacora_entries import ListBitacoraEntriesUseCase
@@ -80,6 +81,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(
+    app, endpoint="/metrics", include_in_schema=False
+)
 
 
 @app.get("/", include_in_schema=False)

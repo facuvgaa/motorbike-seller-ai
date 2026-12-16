@@ -1,3 +1,5 @@
+import { timingSafeEqual } from "node:crypto";
+
 import type {
   AuthSession,
   ClientUser,
@@ -23,11 +25,28 @@ export class AuthError extends Error {
   }
 }
 
+function safeCodeEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 export class ClientAuthUseCase {
+  private readonly betaInviteCode?: string;
+
   constructor(
     private readonly repo: ClientAuthRepositoryPort,
-    private readonly tokens: TokenServicePort
-  ) {}
+    private readonly tokens: TokenServicePort,
+    betaInviteCode?: string
+  ) {
+    const trimmed = betaInviteCode?.trim();
+    this.betaInviteCode = trimmed ? trimmed : undefined;
+  }
+
+  isInviteCodeRequired(): boolean {
+    return Boolean(this.betaInviteCode);
+  }
 
   async register(input: {
     email: string;
@@ -35,7 +54,18 @@ export class ClientAuthUseCase {
     fullName: string;
     dni?: string;
     phone?: string;
+    inviteCode?: string;
   }): Promise<AuthSession<ClientUser>> {
+    if (this.betaInviteCode) {
+      const provided = input.inviteCode?.trim() ?? "";
+      if (!provided || !safeCodeEquals(provided, this.betaInviteCode)) {
+        throw new AuthError(
+          403,
+          "Código de invitación inválido o faltante (beta privada)"
+        );
+      }
+    }
+
     if (!input.email?.includes("@") || !input.password || input.password.length < 6) {
       throw new AuthError(400, "Email válido y contraseña de al menos 6 caracteres requeridos");
     }

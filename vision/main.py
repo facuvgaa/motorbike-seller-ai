@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from vision.application.use_case.ingest_image import IngestImageUseCase
 from vision.infrastructure.adapters.kafka.kafka_publisher_adapter import (
@@ -38,3 +39,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Motobike Vision Service", lifespan=lifespan)
 app.include_router(router)
+Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(
+    app, endpoint="/metrics", include_in_schema=False
+)

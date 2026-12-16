@@ -1,0 +1,56 @@
+groups:
+  - name: motobike_infra_alerts
+    rules:
+      - alert: ServicioCaido
+        expr: up{job=~"gateway|sell_ai|vision|hitl|moto-ai|kafka"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Servicio {{ $labels.job }} caído"
+          description: "Prometheus no pudo scrapear {{ $labels.job }} ({{ $labels.instance }}) durante 15s."
+
+      - alert: GatewayErrores5xx
+        expr: sum(rate(motobike_gateway_http_requests_total{status_code=~"5.."}[2m])) > 0.05
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tasa alta de errores 5xx en Gateway"
+          description: "El Gateway está devolviendo errores 5xx por encima de 0.05 req/s."
+
+      - alert: KillSwitchCercaDelLimite
+        expr: motobike_gateway_llm_daily_usage > 240
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Consumo diario LLM cerca del Kill Switch"
+          description: "Se superaron los 240 turnos LLM hoy (tope default: 300)."
+
+      - alert: BloqueosAntiAbusoAltos
+        expr: sum(rate(motobike_gateway_blocked_requests_total[5m])) > 0.2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pico de bloqueos de seguridad / rate limit"
+          description: "Se detectó un pico de requests bloqueados por rate limit, código inválido o prompt injection."
+
+      - alert: KafkaConsumerLagAlto
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag) > 20
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lag alto en Kafka ({{ $labels.topic }})"
+          description: "El grupo {{ $labels.consumergroup }} acumula más de 20 mensajes pendientes en {{ $labels.topic }}."
+
+      - alert: HostMemoriaAlta
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RAM del servidor por encima del 85%"
+          description: "El uso de memoria del host superó el 85% durante 2 minutos."

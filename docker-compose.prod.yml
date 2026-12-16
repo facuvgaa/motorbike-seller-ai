@@ -28,6 +28,7 @@ services:
     environment:
       CLIENT_DOMAIN: ${CLIENT_DOMAIN:-client.example.com}
       CLOSER_DOMAIN: ${CLOSER_DOMAIN:-closer.example.com}
+      OPS_DOMAIN: ${OPS_DOMAIN:-ops.example.com}
       ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -292,6 +293,7 @@ services:
       SELL_AI_BASE_URL: http://sell_ai:8003
       HITL_BASE_URL: http://hitl:8004
       MOTO_AI_BASE_URL: http://moto-ai:8080
+      REDIS_URL: redis://redis:6379/0
       CLIENTS_AUTH_DB_URL: postgresql://${CLIENTS_AUTH_DB_USER:-clients_auth_admin}:${CLIENTS_AUTH_DB_PASSWORD:?CLIENTS_AUTH_DB_PASSWORD requerido}@postgres_clients_auth:5432/${CLIENTS_AUTH_DB_NAME:-clients_auth_db}
       CLOSERS_AUTH_DB_URL: postgresql://${CLOSERS_AUTH_DB_USER:-closers_auth_admin}:${CLOSERS_AUTH_DB_PASSWORD:?CLOSERS_AUTH_DB_PASSWORD requerido}@postgres_closers_auth:5432/${CLOSERS_AUTH_DB_NAME:-closers_auth_db}
     depends_on:

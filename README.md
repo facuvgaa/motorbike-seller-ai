@@ -118,6 +118,13 @@ Every microservice shares `session_id = chat_id`. A full 12-trace closed sale (`
   <img src="./screenshots/langfuse.png" alt="Langfuse Session Tracing, Token Usage, TTFT, and USD Cost per Sale" width="100%" />
 </p>
 
+### 3. Infrastructure, Security & Centralized Logs (`Prometheus + Grafana + Loki`)
+Observability-as-Code overlay ([`docker-compose.obs.yml`](./docker-compose.obs.yml)) scraping **RED** metrics (`/metrics` on Node/FastAPI and `/actuator/prometheus` on Spring Boot), **Kafka** consumer lag (`kafka-exporter`), host telemetry (`node-exporter`), Redis anti-abuse blocks & daily LLM Kill Switch usage, plus **live centralized logs across all 21 containers** via **Loki + Promtail**.
+
+<p align="center">
+  <img src="./screenshots/grafana.png" alt="Grafana Dashboard showing Microservices Health, Daily LLM Kill Switch, RED Metrics, Kafka Lag, and Loki Live Logs" width="100%" />
+</p>
+
 ---
 
 ## Microservices & Stack

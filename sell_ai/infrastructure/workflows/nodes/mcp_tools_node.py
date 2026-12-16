@@ -6,6 +6,9 @@ from typing import Any
 from sell_ai.domain.models.chat_model import LlmToolCall
 from sell_ai.domain.ports.moto_catalog_port import MotoCatalogPort
 from sell_ai.infrastructure.observability.langfuse_tracker import langfuse_tracker
+from sell_ai.infrastructure.workflows.nodes.agent_reasoning_node import (
+    format_catalog_entry,
+)
 from sell_ai.infrastructure.workflows.state.sales_workflow_state import (
     SalesWorkflowState,
 )
@@ -45,15 +48,7 @@ def make_mcp_tools_node(catalog: MotoCatalogPort):
                         for bike in result:
                             if isinstance(bike, dict) and bike.get("id") is not None:
                                 bid = int(bike["id"])
-                                blabel = (
-                                    f"{bike.get('brand', '')} {bike.get('model', '')} ({bike.get('year', '')})"
-                                ).strip()
-                                bprice = bike.get("priceArs")
-                                seen[bid] = (
-                                    f"{blabel} - ${float(bprice):,.0f} ARS"
-                                    if bprice is not None
-                                    else blabel
-                                )
+                                seen[bid] = format_catalog_entry(bike)
                         if seen != session.deal.catalog_seen:
                             deal_patch["catalog_seen"] = seen
                         if len(result) == 1 and isinstance(result[0], dict):
@@ -107,6 +102,33 @@ def make_mcp_tools_node(catalog: MotoCatalogPort):
                             )
                         if result.get("eligibility"):
                             deal_patch["eligibility"] = str(result["eligibility"])
+                        if result.get("motorbikeId") is not None:
+                            q_bid = int(result["motorbikeId"])
+                            q_label = str(result.get("motorbikeLabel") or f"Moto #{q_bid}")
+                            q_fin = str(result.get("financingType") or args.get("financingType") or "")
+                            q_inst = result.get("installments")
+                            q_parts = [f"{q_label} ({q_fin} {q_inst} cuotas)".strip()]
+                            if result.get("listPriceArs") is not None:
+                                q_parts.append(f"lista=${float(result['listPriceArs']):,.0f}")
+                            reg_fee = result.get("registrationCostArs")
+                            forms_fee = result.get("formsAndPrepArs")
+                            if reg_fee is not None and forms_fee is not None:
+                                q_parts.append(
+                                    f"patentamiento=${float(reg_fee):,.0f} + formularios=${float(forms_fee):,.0f}"
+                                )
+                            if result.get("onRoadPriceArs") is not None:
+                                q_parts.append(f"puesto_en_calle=${float(result['onRoadPriceArs']):,.0f}")
+                            if result.get("downPaymentArs") is not None:
+                                q_parts.append(f"anticipo=${float(result['downPaymentArs']):,.0f}")
+                            if result.get("monthlyInstallmentArs") is not None:
+                                q_parts.append(f"cuota=${float(result['monthlyInstallmentArs']):,.2f}")
+                            if result.get("totalCashUpfrontArs") is not None:
+                                q_parts.append(f"en_mano=${float(result['totalCashUpfrontArs']):,.0f}")
+                            if result.get("totalPayableArs") is not None:
+                                q_parts.append(f"total_final=${float(result['totalPayableArs']):,.0f}")
+                            quotes = dict(session.deal.quotes_by_bike)
+                            quotes[q_bid] = " | ".join(q_parts)
+                            deal_patch["quotes_by_bike"] = quotes
                 elif tc.name == "create_sales_lead":
                     requested_bike_id = int(args["motorbikeId"])
                     # Guardrail determinista: impide reservar una moto que nunca se vio o no coincide con la cotizada
@@ -173,12 +195,22 @@ def make_mcp_tools_node(catalog: MotoCatalogPort):
         llm_messages = list(state["llm_messages"])
         lead_code = state["sales_lead_code"]
         merged_deal_patch: dict[str, Any] = {}
+        merged_catalog = dict(state["session"].deal.catalog_seen)
+        merged_quotes = dict(state["session"].deal.quotes_by_bike)
         for tool_msg, maybe_code, deal_patch in results:
             llm_messages.append(tool_msg)
             if maybe_code:
                 lead_code = maybe_code
             if deal_patch:
+                if "catalog_seen" in deal_patch:
+                    merged_catalog.update(deal_patch["catalog_seen"])
+                if "quotes_by_bike" in deal_patch:
+                    merged_quotes.update(deal_patch["quotes_by_bike"])
                 merged_deal_patch.update(deal_patch)
+        if "catalog_seen" in merged_deal_patch:
+            merged_deal_patch["catalog_seen"] = merged_catalog
+        if "quotes_by_bike" in merged_deal_patch:
+            merged_deal_patch["quotes_by_bike"] = merged_quotes
 
         session = state["session"]
         if merged_deal_patch:

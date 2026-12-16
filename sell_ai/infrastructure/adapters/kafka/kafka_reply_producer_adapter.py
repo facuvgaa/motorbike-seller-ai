@@ -1,18 +1,36 @@
 import asyncio
 from collections import defaultdict
+import json
+import logging
 from typing import Any, AsyncGenerator
 
 from aiokafka import AIOKafkaProducer
+import redis.asyncio as aioredis
 
 from sell_ai.domain.models.chat_model import ChatReply
 from sell_ai.domain.ports.chat_notifier_port import ChatNotifierPort
 
+logger = logging.getLogger(__name__)
+
 
 class SseChatHub:
-    """Hub SSE en memoria para empujar eventos (`status`, `token`, `reply`) al Front por chat_id."""
+    """
+    Hub SSE distribuido (100% stateless horizontal):
+    - Con `redis_url`: usa Redis Pub/Sub (`motobike:sse:<chat_id>`) para que cualquier réplica de `sell_ai`
+      que consuma Kafka entregue eventos `status`, `token` y `reply` a la réplica donde está conectado el cliente.
+    - Sin `redis_url` (tests unitarios): usa colas `asyncio.Queue` en memoria.
+    """
 
-    def __init__(self) -> None:
+    def __init__(self, redis_url: str | None = None) -> None:
+        self._redis_url = redis_url
+        self._redis: aioredis.Redis | None = (
+            aioredis.from_url(redis_url, decode_responses=True) if redis_url else None
+        )
         self._queues: dict[str, list[asyncio.Queue[tuple[str, dict[str, Any]]]]] = defaultdict(list)
+
+    @staticmethod
+    def _channel(chat_id: str) -> str:
+        return f"motobike:sse:{chat_id}"
 
     async def publish_event(
         self,
@@ -20,6 +38,11 @@ class SseChatHub:
         event_name: str,
         payload: dict[str, Any],
     ) -> None:
+        if self._redis is not None:
+            envelope = json.dumps({"event": event_name, "payload": payload}, ensure_ascii=False)
+            await self._redis.publish(self._channel(chat_id), envelope)
+            return
+
         for queue in list(self._queues.get(chat_id, [])):
             await queue.put((event_name, payload))
 
@@ -27,6 +50,24 @@ class SseChatHub:
         await self.publish_event(reply.chat_id, "reply", reply.model_dump(mode="json"))
 
     async def subscribe(self, chat_id: str) -> AsyncGenerator[tuple[str, dict[str, Any]], None]:
+        if self._redis is not None:
+            pubsub = self._redis.pubsub()
+            channel = self._channel(chat_id)
+            await pubsub.subscribe(channel)
+            try:
+                async for msg in pubsub.listen():
+                    if msg.get("type") != "message":
+                        continue
+                    try:
+                        parsed = json.loads(msg["data"])
+                        yield parsed["event"], parsed["payload"]
+                    except Exception:
+                        logger.warning("Mensaje Pub/Sub SSE inválido en %s", channel)
+            finally:
+                await pubsub.unsubscribe(channel)
+                await pubsub.aclose()
+            return
+
         queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
         self._queues[chat_id].append(queue)
         try:
@@ -36,6 +77,10 @@ class SseChatHub:
             self._queues[chat_id].remove(queue)
             if not self._queues[chat_id]:
                 self._queues.pop(chat_id, None)
+
+    async def close(self) -> None:
+        if self._redis is not None:
+            await self._redis.aclose()
 
 
 class KafkaChatNotifierAdapter(ChatNotifierPort):

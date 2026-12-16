@@ -44,6 +44,7 @@ class DealDraft(BaseModel):
     eligibility: str | None = None
     customer_contact: str | None = None
     catalog_seen: dict[int, str] = Field(default_factory=dict)
+    quotes_by_bike: dict[int, str] = Field(default_factory=dict)
 
 
 class ConversationSession(BaseModel):

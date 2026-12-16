@@ -1,0 +1,116 @@
+# Overlay de Observabilidad (Prometheus + Grafana + Loki + Promtail + Exporters)
+# Compatible tanto en local (red default) como en producción (red motobike_net).
+# Por defecto enlaza a 127.0.0.1 para no exponer 9090/3001 a internet en VPS.
+#
+# Uso en local:
+#   OLLAMA_HOST_PORT=11435 docker compose -f docker-compose.yml -f docker-compose.apps.yml -f docker-compose.obs.yml up -d --build
+# Uso en prod (detrás de Caddy en motobike_net):
+#   docker compose -f docker-compose.prod.yml -f docker-compose.obs.yml --env-file .env.prod up -d
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    container_name: motobike_prometheus
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./infra/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_BIND:-127.0.0.1}:${PROMETHEUS_HOST_PORT:-9090}:9090"
+    mem_limit: 256m
+    networks:
+      - default
+      - motobike_net
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:latest
+    container_name: motobike_kafka_exporter
+    restart: unless-stopped
+    command:
+      - "--kafka.server=kafka:9092"
+    depends_on:
+      - kafka
+    mem_limit: 64m
+    networks:
+      - default
+      - motobike_net
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    container_name: motobike_node_exporter
+    restart: unless-stopped
+    command:
+      - "--path.rootfs=/host"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    volumes:
+      - /:/host:ro,rslave
+    mem_limit: 64m
+    networks:
+      - default
+      - motobike_net
+
+  loki:
+    image: grafana/loki:3.3.2
+    container_name: motobike_loki
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - ./infra/observability/loki/loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    mem_limit: 256m
+    networks:
+      - default
+      - motobike_net
+
+  promtail:
+    image: grafana/promtail:3.3.2
+    container_name: motobike_promtail
+    restart: unless-stopped
+    command: ["-config.file=/etc/promtail/config.yml"]
+    volumes:
+      - ./infra/observability/promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+    mem_limit: 128m
+    networks:
+      - default
+      - motobike_net
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    container_name: motobike_grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-motobike2026}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/motobike-overview.json
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_HOST_PORT:-3001}:3000"
+    depends_on:
+      - prometheus
+      - loki
+    mem_limit: 256m
+    networks:
+      - default
+      - motobike_net
+
+networks:
+  motobike_net:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  loki_data:
+  grafana_data:

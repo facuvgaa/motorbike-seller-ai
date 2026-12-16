@@ -13,8 +13,11 @@ import {
 import { OllamaIntentRouterAdapter } from "./infrastructure/adapters/ollama/ollamaIntentRouterAdapter.js";
 import { PostgresClientAuthAdapter } from "./infrastructure/adapters/postgres/postgresClientAuthAdapter.js";
 import { PostgresCloserAuthAdapter } from "./infrastructure/adapters/postgres/postgresCloserAuthAdapter.js";
+import { RedisActiveChatStoreAdapter } from "./infrastructure/adapters/redis/redisActiveChatStoreAdapter.js";
+import { RedisUsageGuardAdapter } from "./infrastructure/adapters/redis/redisUsageGuardAdapter.js";
 import { buildGatewayServer } from "./infrastructure/api/server.js";
 import { loadConfig } from "./infrastructure/config.js";
+import { InMemoryUsageGuardAdapter, type UsageGuardPort } from "./domain/ports/usageGuardPort.js";
 
 async function start(): Promise<void> {
   const config = loadConfig();
@@ -33,7 +36,11 @@ async function start(): Promise<void> {
     config.clientJwtSecret,
     config.closerJwtSecret
   );
-  const clientAuthUseCase = new ClientAuthUseCase(clientAuthRepo, tokenService);
+  const clientAuthUseCase = new ClientAuthUseCase(
+    clientAuthRepo,
+    tokenService,
+    config.betaInviteCode
+  );
   const closerAuthUseCase = new CloserAuthUseCase(closerAuthRepo, tokenService);
 
   const router = new OllamaIntentRouterAdapter(
@@ -44,7 +51,33 @@ async function start(): Promise<void> {
   const sell = new HttpSellServiceAdapter(config.sellAiBaseUrl);
   const bitacora = new HttpBitacoraServiceAdapter(config.hitlBaseUrl);
   const catalog = new HttpCatalogServiceAdapter(config.motoAiBaseUrl);
-  const routeChatUseCase = new RouteChatMessageUseCase(router, vision, sell);
+  let activeChatStore: RedisActiveChatStoreAdapter | undefined;
+  let usageGuard: UsageGuardPort;
+  const guardConfig = {
+    registerPerHourPerIp: config.registerPerHourPerIp,
+    chatPerMinutePerIp: config.chatPerMinutePerIp,
+    dailyMessagesPerUser: config.dailyMessagesPerUser,
+    dailyUploadsPerUser: config.dailyUploadsPerUser,
+    globalDailyLlmCap: config.globalDailyLlmCap,
+    maxMessageChars: config.maxMessageChars,
+    maxFileSizeBytes: config.maxFileSizeBytes,
+  };
+
+  if (config.redisUrl) {
+    activeChatStore = new RedisActiveChatStoreAdapter(config.redisUrl);
+    await activeChatStore.connect();
+    const redisGuard = new RedisUsageGuardAdapter(config.redisUrl, guardConfig);
+    await redisGuard.connect();
+    usageGuard = redisGuard;
+  } else {
+    usageGuard = new InMemoryUsageGuardAdapter(guardConfig);
+  }
+  const routeChatUseCase = new RouteChatMessageUseCase(
+    router,
+    vision,
+    sell,
+    activeChatStore
+  );
 
   const app = await buildGatewayServer({
     routeChatUseCase,
@@ -55,6 +88,7 @@ async function start(): Promise<void> {
     bitacoraService: bitacora,
     catalogService: catalog,
     sellAiBaseUrl: config.sellAiBaseUrl,
+    usageGuard,
   });
 
   await app.listen({ host: "0.0.0.0", port: config.port });
