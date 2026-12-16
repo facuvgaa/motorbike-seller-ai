@@ -23,7 +23,24 @@ import type {
   CatalogServicePort,
   SellServicePort,
 } from "../../domain/ports/servicesPort.js";
+import {
+  InMemoryUsageGuardAdapter,
+  UsageLimitError,
+  type UsageGuardPort,
+} from "../../domain/ports/usageGuardPort.js";
 import { DownstreamHttpError } from "../adapters/http/downstreamHttpAdapters.js";
+import {
+  createGatewayMetrics,
+  type GatewayMetrics,
+} from "../observability/metrics.js";
+
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
 
 export interface ServerDeps {
   routeChatUseCase: RouteChatMessageUseCase;
@@ -34,6 +51,8 @@ export interface ServerDeps {
   bitacoraService: BitacoraServicePort;
   catalogService: CatalogServicePort;
   sellAiBaseUrl: string;
+  usageGuard?: UsageGuardPort;
+  metrics?: GatewayMetrics;
 }
 
 function extractBearerToken(
@@ -56,11 +75,38 @@ function extractBearerToken(
 export async function buildGatewayServer(
   deps: ServerDeps
 ): Promise<FastifyInstance> {
-  const app = Fastify({ logger: false });
+  const usageGuard = deps.usageGuard ?? new InMemoryUsageGuardAdapter();
+  const metrics = deps.metrics ?? createGatewayMetrics();
+
+  const app = Fastify({ logger: false, trustProxy: true });
 
   await app.register(cors, { origin: true });
   await app.register(multipart, {
-    limits: { fileSize: 15 * 1024 * 1024 },
+    limits: { fileSize: usageGuard.config.maxFileSizeBytes },
+  });
+
+  // Instrumentación RED (Rate, Errors, Duration) para Prometheus
+  app.addHook("onRequest", async (request) => {
+    (request as FastifyRequest & { _metricsStartNs?: bigint })._metricsStartNs =
+      process.hrtime.bigint();
+  });
+
+  app.addHook("onResponse", async (request, reply) => {
+    const route = request.routeOptions?.url ?? request.url.split("?")[0];
+    if (route === "/metrics") return;
+    const statusCode = String(reply.statusCode);
+    const labels = {
+      method: request.method,
+      route,
+      status_code: statusCode,
+    };
+    metrics.httpRequestsTotal.inc(labels);
+    const startNs = (request as FastifyRequest & { _metricsStartNs?: bigint })
+      ._metricsStartNs;
+    if (startNs !== undefined) {
+      const durationSec = Number(process.hrtime.bigint() - startNs) / 1e9;
+      metrics.httpRequestDurationSeconds.observe(labels, durationSec);
+    }
   });
 
   const requireClient = (
@@ -91,7 +137,18 @@ export async function buildGatewayServer(
   };
 
   app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof UsageLimitError) {
+      metrics.blockedRequestsTotal.inc({ reason: err.reason });
+      if (err.retryAfterSeconds) {
+        reply.header("Retry-After", String(err.retryAfterSeconds));
+      }
+      reply.code(err.statusCode).send({ error: err.message, reason: err.reason });
+      return;
+    }
     if (err instanceof AuthError) {
+      if (err.statusCode === 403) {
+        metrics.blockedRequestsTotal.inc({ reason: "invalid_invite_code" });
+      }
       reply.code(err.statusCode).send({ error: err.message });
       return;
     }
@@ -133,6 +190,21 @@ export async function buildGatewayServer(
     service: "motobike-gateway-node",
   }));
 
+  // Endpoint interno de métricas Prometheus (no expuesto por Nginx/Caddy fuera de /api/)
+  app.get("/metrics", async (_request, reply) => {
+    reply.header("Content-Type", metrics.register.contentType);
+    return metrics.register.metrics();
+  });
+
+  // Config pública para que el frontend sepa si pedir código de invitación beta y los límites
+  app.get("/api/auth/client/config", async () => ({
+    inviteCodeRequired: deps.clientAuthUseCase.isInviteCodeRequired(),
+    maxMessageChars: usageGuard.config.maxMessageChars,
+    maxFileSizeMb: Math.round(usageGuard.config.maxFileSizeBytes / (1024 * 1024)),
+    dailyMessagesPerUser: usageGuard.config.dailyMessagesPerUser,
+    dailyUploadsPerUser: usageGuard.config.dailyUploadsPerUser,
+  }));
+
   // --- AUTH CLIENTES (DB #1: clients_auth_db) ---
   app.post<{
     Body: {
@@ -141,9 +213,19 @@ export async function buildGatewayServer(
       fullName: string;
       dni?: string;
       phone?: string;
+      inviteCode?: string;
+      invite_code?: string;
     };
   }>("/api/auth/client/register", async (request, reply) => {
-    const session = await deps.clientAuthUseCase.register(request.body);
+    await usageGuard.checkRegisterLimit(request.ip);
+    const session = await deps.clientAuthUseCase.register({
+      email: request.body.email,
+      password: request.body.password,
+      fullName: request.body.fullName,
+      dni: request.body.dni,
+      phone: request.body.phone,
+      inviteCode: request.body.inviteCode ?? request.body.invite_code,
+    });
     return reply.code(201).send(session);
   });
 
@@ -177,7 +259,7 @@ export async function buildGatewayServer(
 
   // --- RUTAS EXCLUSIVAS DE CLIENTE (requieren Client JWT) ---
   app.post("/api/chat", async (request, reply) => {
-    requireClient(request);
+    const client = requireClient(request);
 
     let chatId = "";
     let userMessage: string | undefined;
@@ -213,7 +295,8 @@ export async function buildGatewayServer(
       userMessage = rawMsg != null ? String(rawMsg) : undefined;
     }
 
-    if (!chatId.trim()) {
+    const cleanChatId = chatId.trim();
+    if (!cleanChatId) {
       return reply.code(400).send({ error: "chat_id es obligatorio" });
     }
     if (!file && (!userMessage || !userMessage.trim())) {
@@ -221,19 +304,42 @@ export async function buildGatewayServer(
         .code(400)
         .send({ error: "Debe enviarse user_message o un archivo adjunto" });
     }
+    if (userMessage && userMessage.trim().length > usageGuard.config.maxMessageChars) {
+      metrics.blockedRequestsTotal.inc({ reason: "message_too_long" });
+      return reply.code(400).send({
+        error: `El mensaje supera el máximo permitido de ${usageGuard.config.maxMessageChars} caracteres.`,
+      });
+    }
+    if (file && !ALLOWED_UPLOAD_MIMES.has(file.mimeType.toLowerCase())) {
+      metrics.blockedRequestsTotal.inc({ reason: "unsupported_file_type" });
+      return reply.code(400).send({
+        error: "Solo se aceptan archivos PDF, JPG, PNG o WebP.",
+      });
+    }
+
+    await usageGuard.assertChatOwnership(cleanChatId, client.sub);
+    const quota = await usageGuard.checkAndConsumeChat({
+      ip: request.ip,
+      userId: client.sub,
+      hasFile: Boolean(file),
+    });
+    metrics.llmDailyUsage.set(quota.globalDailyUsed);
 
     const result = await deps.routeChatUseCase.execute({
-      chatId: chatId.trim(),
+      chatId: cleanChatId,
       userMessage,
       file,
     });
+    if (result.blocked) {
+      metrics.blockedRequestsTotal.inc({ reason: "adversarial" });
+    }
     return reply.code(result.asyncPending ? 202 : 200).send(result);
   });
 
   app.post<{ Body: { chat_id?: string; chatId?: string; user_message?: string; userMessage?: string } }>(
     "/api/chat/stream",
     async (request, reply) => {
-      requireClient(request);
+      const client = requireClient(request);
 
       const body = (request.body ?? {}) as Record<string, unknown>;
       const chatId = String(body.chat_id ?? body.chatId ?? "").trim();
@@ -244,8 +350,25 @@ export async function buildGatewayServer(
           .code(400)
           .send({ error: "chat_id y user_message son obligatorios" });
       }
+      if (userMessage.length > usageGuard.config.maxMessageChars) {
+        metrics.blockedRequestsTotal.inc({ reason: "message_too_long" });
+        return reply.code(400).send({
+          error: `El mensaje supera el máximo permitido de ${usageGuard.config.maxMessageChars} caracteres.`,
+        });
+      }
+
+      await usageGuard.assertChatOwnership(chatId, client.sub);
+      const quota = await usageGuard.checkAndConsumeChat({
+        ip: request.ip,
+        userId: client.sub,
+        hasFile: false,
+      });
+      metrics.llmDailyUsage.set(quota.globalDailyUsed);
 
       const route = await deps.routeChatUseCase.resolveRoute(chatId, userMessage);
+      if (route === "ADVERSARIAL_O_EXTRACCION") {
+        metrics.blockedRequestsTotal.inc({ reason: "adversarial" });
+      }
 
       reply.raw.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
@@ -276,7 +399,7 @@ export async function buildGatewayServer(
         return reply;
       }
 
-      deps.routeChatUseCase.markActiveSalesChat(chatId);
+      await deps.routeChatUseCase.markActiveSalesChat(chatId);
       const controller = new AbortController();
       request.raw.on("close", () => controller.abort());
 
@@ -308,7 +431,7 @@ export async function buildGatewayServer(
           reply.raw.write(chunkBuf);
           const textChunk = decoder.decode(value, { stream: true });
           if (textChunk.includes('"conversation_completed": true') || textChunk.includes('"conversation_completed":true')) {
-            deps.routeChatUseCase.markClosed(chatId);
+            await deps.routeChatUseCase.markClosed(chatId);
           }
         }
       } catch (err) {
@@ -327,8 +450,9 @@ export async function buildGatewayServer(
   app.get<{ Params: { chatId: string } }>(
     "/api/chat/:chatId/stream",
     async (request, reply) => {
-      requireClient(request, true);
+      const client = requireClient(request, true);
       const { chatId } = request.params;
+      await usageGuard.assertChatOwnership(chatId, client.sub);
       const controller = new AbortController();
       request.raw.on("close", () => controller.abort());
 
@@ -372,7 +496,8 @@ export async function buildGatewayServer(
   app.post<{ Params: { chatId: string } }>(
     "/api/chat/:chatId/close",
     async (request) => {
-      requireClient(request);
+      const client = requireClient(request);
+      await usageGuard.assertChatOwnership(request.params.chatId, client.sub);
       return deps.sellService.closeConversation(request.params.chatId);
     }
   );

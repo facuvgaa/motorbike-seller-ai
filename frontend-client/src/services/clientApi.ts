@@ -39,6 +39,19 @@ async function parseJson<T>(resp: Response): Promise<T> {
   return (await resp.json()) as T;
 }
 
+export interface ClientAuthConfig {
+  inviteCodeRequired: boolean;
+  maxMessageChars: number;
+  maxFileSizeMb: number;
+  dailyMessagesPerUser: number;
+  dailyUploadsPerUser: number;
+}
+
+export async function fetchClientAuthConfig(): Promise<ClientAuthConfig> {
+  const resp = await fetch(`${API_BASE}/api/auth/client/config`);
+  return parseJson<ClientAuthConfig>(resp);
+}
+
 export async function loginClient(
   email: string,
   password: string
@@ -57,6 +70,7 @@ export async function registerClient(input: {
   fullName: string;
   dni?: string;
   phone?: string;
+  inviteCode?: string;
 }): Promise<ClientSession> {
   const resp = await fetch(`${API_BASE}/api/auth/client/register`, {
     method: "POST",

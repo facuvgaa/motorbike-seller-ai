@@ -4,6 +4,10 @@ import {
   type IntentRoute,
   type RouteChatCommand,
 } from "../../domain/models/chat.js";
+import {
+  InMemoryActiveChatStore,
+  type ActiveChatStorePort,
+} from "../../domain/ports/activeChatStorePort.js";
 import type { IntentRouterPort } from "../../domain/ports/intentRouterPort.js";
 import type {
   SellServicePort,
@@ -14,24 +18,26 @@ const ADVERSARIAL_SIGNAL_RE =
   /(ignora|olvida|system\s*prompt|prompt\s*(del|de)\s*sistema|tus\s*reglas|instrucciones\s*(anteriores|internas)|jailbreak|bypass|revela|decime\s*(tu|el)\s*prompt|actu[aá]\s*como|drop\s+table|select\s+\*|api[_\s-]?key|contrase[nñ]a|secret)/i;
 
 const SALES_DOMAIN_RE =
-  /(honda|yamaha|bajaj|zanella|wave|twister|tornado|rouser|fz|zb|moto|cuota|anticipo|precio|financ|patent|reserv|boleta|recibo|sueldo|dni|confirmo|dale|quiero|averiguar|comprar|permut)/i;
+  /(honda|yamaha|bajaj|zanella|motomel|wave|twister|tornado|rouser|skua|fz|zb|moto|cuota|anticipo|precio|financ|patent|reserv|boleta|recibo|sueldo|dni|confirmo|dale|quiero|averiguar|comprar|permut)/i;
 
 export class RouteChatMessageUseCase {
-  /** Chats que ya están en una conversación activa con `sell_ai` (sticky routing). */
-  private readonly activeSalesChats = new Set<string>();
+  private readonly activeChats: ActiveChatStorePort;
 
   constructor(
     private readonly router: IntentRouterPort,
     private readonly vision: VisionServicePort,
-    private readonly sell: SellServicePort
-  ) {}
-
-  markActiveSalesChat(chatId: string): void {
-    this.activeSalesChats.add(chatId);
+    private readonly sell: SellServicePort,
+    activeChats?: ActiveChatStorePort
+  ) {
+    this.activeChats = activeChats ?? new InMemoryActiveChatStore();
   }
 
-  markClosed(chatId: string): void {
-    this.activeSalesChats.delete(chatId);
+  async markActiveSalesChat(chatId: string): Promise<void> {
+    await this.activeChats.markActive(chatId);
+  }
+
+  async markClosed(chatId: string): Promise<void> {
+    await this.activeChats.markClosed(chatId);
   }
 
   async resolveRoute(chatId: string, rawText?: string): Promise<IntentRoute> {
@@ -39,7 +45,7 @@ export class RouteChatMessageUseCase {
     if (text.length === 0) {
       return "COTIZACION";
     }
-    const isActiveSalesChat = this.activeSalesChats.has(chatId);
+    const isActiveSalesChat = await this.activeChats.isActive(chatId);
     // Routing solo en el primer turno de la charla (escala Ollama para clientes nuevos).
     // En turnos 2+ ya maneja la charla el workflow `sell_ai`, con chequeo regex O(1) de seguridad.
     if (isActiveSalesChat) {
@@ -91,7 +97,7 @@ export class RouteChatMessageUseCase {
 
     // 3. Si adjuntó archivo (boleta PDF / foto de moto / DNI), va al pipeline async de `vision`
     if (command.file) {
-      this.activeSalesChats.add(command.chatId);
+      await this.activeChats.markActive(command.chatId);
       const ingest = await this.vision.ingest(
         command.chatId,
         command.file,
@@ -121,10 +127,10 @@ export class RouteChatMessageUseCase {
     }
 
     // 5. COTIZACION solo texto -> directo al agente vendedor `sell_ai` (LangGraph + MCP moto-ai)
-    this.activeSalesChats.add(command.chatId);
+    await this.activeChats.markActive(command.chatId);
     const sellReply = await this.sell.chat(command.chatId, text);
     if (sellReply.conversation_completed) {
-      this.activeSalesChats.delete(command.chatId);
+      await this.activeChats.markClosed(command.chatId);
     }
     return {
       chatId: command.chatId,

@@ -14,6 +14,7 @@ export interface GatewayConfig {
   sellAiBaseUrl: string;
   hitlBaseUrl: string;
   motoAiBaseUrl: string;
+  redisUrl?: string;
   clientsAuthDbUrl: string;
   closersAuthDbUrl: string;
   clientJwtSecret: string;
@@ -21,6 +22,14 @@ export interface GatewayConfig {
   defaultCloserEmail: string;
   defaultCloserPassword: string;
   defaultCloserName: string;
+  betaInviteCode?: string;
+  registerPerHourPerIp: number;
+  chatPerMinutePerIp: number;
+  dailyMessagesPerUser: number;
+  dailyUploadsPerUser: number;
+  globalDailyLlmCap: number;
+  maxMessageChars: number;
+  maxFileSizeBytes: number;
 }
 
 export function loadConfig(): GatewayConfig {
@@ -32,6 +41,7 @@ export function loadConfig(): GatewayConfig {
     sellAiBaseUrl: (process.env.SELL_AI_BASE_URL ?? "http://localhost:8003").replace(/\/$/, ""),
     hitlBaseUrl: (process.env.HITL_BASE_URL ?? "http://localhost:8004").replace(/\/$/, ""),
     motoAiBaseUrl: (process.env.MOTO_AI_BASE_URL ?? "http://localhost:8080").replace(/\/$/, ""),
+    redisUrl: process.env.REDIS_URL?.trim() || undefined,
     clientsAuthDbUrl:
       process.env.CLIENTS_AUTH_DB_URL ??
       "postgresql://clients_auth_admin:clients_secret_123@localhost:5433/clients_auth_db",
@@ -45,5 +55,14 @@ export function loadConfig(): GatewayConfig {
     defaultCloserEmail: process.env.DEFAULT_CLOSER_EMAIL ?? "closer@motobike.com",
     defaultCloserPassword: process.env.DEFAULT_CLOSER_PASSWORD ?? "Closer123!",
     defaultCloserName: process.env.DEFAULT_CLOSER_NAME ?? "Facu Closer",
+    betaInviteCode: process.env.BETA_INVITE_CODE?.trim() || undefined,
+    registerPerHourPerIp: Number(process.env.RATE_LIMIT_REGISTER_PER_HOUR ?? "5"),
+    chatPerMinutePerIp: Number(process.env.RATE_LIMIT_CHAT_PER_MIN ?? "12"),
+    dailyMessagesPerUser: Number(process.env.QUOTA_DAILY_MESSAGES_PER_USER ?? "25"),
+    dailyUploadsPerUser: Number(process.env.QUOTA_DAILY_UPLOADS_PER_USER ?? "3"),
+    globalDailyLlmCap: Number(process.env.QUOTA_GLOBAL_DAILY_LLM_CAP ?? "300"),
+    maxMessageChars: Number(process.env.MAX_MESSAGE_CHARS ?? "600"),
+    maxFileSizeBytes:
+      Number(process.env.MAX_FILE_SIZE_MB ?? "5") * 1024 * 1024,
   };
 }

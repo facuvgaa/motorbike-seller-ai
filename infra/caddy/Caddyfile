@@ -36,3 +36,11 @@
 
     reverse_proxy frontend-closer:80
 }
+
+# Observabilidad (Grafana con login propio + HTTPS automático, 0 puertos 3001/9090 públicos)
+{$OPS_DOMAIN} {
+    import security_headers
+    encode zstd gzip
+
+    reverse_proxy grafana:3000
+}

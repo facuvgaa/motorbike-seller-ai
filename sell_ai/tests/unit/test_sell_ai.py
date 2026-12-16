@@ -79,7 +79,28 @@ class FakeCatalog(MotoCatalogPort):
         self.created_leads: list[dict] = []
 
     async def search_motorbikes(self, **kwargs):
-        return [{"id": 1, "brand": "Honda", "model": "Wave 110S", "priceArs": 2950000.0, "stock": 5}]
+        return [
+            {
+                "id": 1,
+                "brand": "Honda",
+                "model": "Wave 110S",
+                "displacementCc": 110,
+                "year": 2026,
+                "category": "CUB",
+                "priceArs": 2950000.0,
+                "stock": 5,
+            },
+            {
+                "id": 2,
+                "brand": "Honda",
+                "model": "CB 125F Twister",
+                "displacementCc": 125,
+                "year": 2026,
+                "category": "STREET",
+                "priceArs": 4100000.0,
+                "stock": 4,
+            },
+        ]
 
     async def calculate_financing(self, **kwargs):
         return {"motorbikeId": 1, "monthlyInstallmentArs": 236085.9, "eligibility": "APPROVED"}
@@ -583,3 +604,94 @@ async def test_guardrail_blocks_agency_financing_lead_without_salary_document():
     )
     assert len(catalog.created_leads) == 1
     assert r2.sales_lead_code == "VTA-2026-ABC123"
+
+
+async def test_deal_draft_preserves_exact_quotes_per_bike_without_mixing():
+    memory = FakeSessionMemory()
+    repo = FakeConversationRepo()
+    notifier = FakeNotifier()
+
+    class MultiBikeQuoteCatalog(FakeCatalog):
+        async def calculate_financing(self, **kwargs):
+            bid = kwargs["motorbike_id"]
+            if bid == 1:
+                return {
+                    "motorbikeId": 1,
+                    "motorbikeLabel": "Honda Wave 110S (2026)",
+                    "financingType": "AGENCY_FINANCING",
+                    "installments": 6,
+                    "listPriceArs": 2950000.0,
+                    "registrationCostArs": 191750.0,
+                    "formsAndPrepArs": 95000.0,
+                    "onRoadPriceArs": 3236750.0,
+                    "downPaymentArs": 590000.0,
+                    "monthlyInstallmentArs": 421321.0,
+                    "totalCashUpfrontArs": 876750.0,
+                    "eligibility": "SALARY_NOT_PROVIDED",
+                }
+            return {
+                "motorbikeId": 7,
+                "motorbikeLabel": "Motomel Skua 150 (2026)",
+                "financingType": "AGENCY_FINANCING",
+                "installments": 6,
+                "listPriceArs": 2800000.0,
+                "registrationCostArs": 187000.0,
+                "formsAndPrepArs": 90000.0,
+                "onRoadPriceArs": 3077000.0,
+                "downPaymentArs": 560000.0,
+                "monthlyInstallmentArs": 400280.0,
+                "totalCashUpfrontArs": 847000.0,
+                "eligibility": "SALARY_NOT_PROVIDED",
+            }
+
+    captured_prompts: list[str] = []
+
+    class CapturingLlm(SequenceFakeLlm):
+        async def reason_step(self, messages, tools):
+            captured_prompts.append(messages[0]["content"])
+            return await super().reason_step(messages, tools)
+
+    llm = CapturingLlm(
+        [
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-wave",
+                        name="calculate_financing",
+                        arguments={"motorbikeId": 1, "installments": 6, "financingType": "AGENCY_FINANCING"},
+                    )
+                ]
+            ),
+            LlmStepResponse(content="Cotización Wave lista."),
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-skua",
+                        name="calculate_financing",
+                        arguments={"motorbikeId": 7, "installments": 6, "financingType": "AGENCY_FINANCING"},
+                    )
+                ]
+            ),
+            LlmStepResponse(content="Cotización Skua lista."),
+            LlmStepResponse(content="Comparación lista sin mezclar números."),
+        ]
+    )
+
+    workflow = LangGraphSalesWorkflowAdapter(llm=llm, catalog=MultiBikeQuoteCatalog())
+    uc = HandleSalesTurnUseCase(memory, repo, workflow, notifier)
+
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-cmp", user_message="cotizame la wave en 6"))
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-cmp", user_message="y la skua 150 en 6?"))
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-cmp", user_message="cual me conviene?"))
+
+    saved = await memory.get("chat-cmp")
+    assert saved is not None
+    assert 1 in saved.deal.quotes_by_bike
+    assert 7 in saved.deal.quotes_by_bike
+    final_prompt = captured_prompts[-1]
+    assert "CATÁLOGO REAL EN STOCK HOY" in captured_prompts[0]
+    assert "ID 1: Honda Wave 110S (2026) | 110cc" in captured_prompts[0]
+    assert "Moto ID 1: Honda Wave 110S (2026)" in final_prompt
+    assert "en_mano=$876,750" in final_prompt
+    assert "Moto ID 7: Motomel Skua 150 (2026)" in final_prompt
+    assert "en_mano=$847,000" in final_prompt

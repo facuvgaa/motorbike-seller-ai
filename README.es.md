@@ -118,6 +118,13 @@ Los tres servicios de IA comparten `session_id = chat_id`. Una venta cerrada com
   <img src="./screenshots/langfuse.png" alt="Trazas de Sesión en Langfuse, Tokens, TTFT y Costo en USD por Venta" width="100%" />
 </p>
 
+### 3. Observabilidad de Infraestructura, Seguridad y Logs (`Prometheus + Grafana + Loki`)
+Overlay versionado como código ([`docker-compose.obs.yml`](./docker-compose.obs.yml)) que recolecta métricas **RED** (`/metrics` en Node/FastAPI y `/actuator/prometheus` en Spring Boot), lag de consumidores de **Kafka** (`kafka-exporter`), estado del host (`node-exporter`), bloqueos anti-abuso/Kill Switch diario en Redis y **logs centralizados en vivo de los 21 contenedores** con **Loki + Promtail**.
+
+<p align="center">
+  <img src="./screenshots/grafana.png" alt="Dashboard de Grafana con Estado de Microservicios, Turnos LLM vs Kill Switch, RED, Kafka Lag y Logs en Loki" width="100%" />
+</p>
+
 ---
 
 ## Microservicios y Stack Tecnológico

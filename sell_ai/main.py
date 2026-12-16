@@ -3,6 +3,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from sell_ai.application.use_case.close_conversation import CloseConversationUseCase
 from sell_ai.application.use_case.handle_sales_turn import HandleSalesTurnUseCase
@@ -44,7 +45,7 @@ async def lifespan(app: FastAPI):
         base_url=settings.resolved_langfuse_base_url,
         environment=settings.langfuse_environment,
     )
-    sse_hub = SseChatHub()
+    sse_hub = SseChatHub(redis_url=settings.redis_url)
 
     session_memory = RedisSessionMemoryAdapter(
         redis_url=settings.redis_url,
@@ -106,9 +107,13 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
         await notifier.stop()
+        await sse_hub.close()
         await session_memory.close()
         langfuse_tracker.flush()
 
 
 app = FastAPI(title="Motobike Sell-AI Service", lifespan=lifespan)
 app.include_router(router)
+Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(
+    app, endpoint="/metrics", include_in_schema=False
+)

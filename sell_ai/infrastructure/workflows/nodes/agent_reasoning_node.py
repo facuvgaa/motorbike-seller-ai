@@ -1,14 +1,32 @@
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any
 
 from sell_ai.domain.models.chat_model import ChatMessage
+from sell_ai.domain.ports.moto_catalog_port import MotoCatalogPort
 from sell_ai.domain.ports.sales_llm_port import SalesLlmPort
 from sell_ai.domain.prompts.sales_prompt import build_sales_system_prompt
 from sell_ai.infrastructure.workflows.state.sales_workflow_state import (
     SalesWorkflowState,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def format_catalog_entry(bike: dict[str, Any]) -> str:
+    label = f"{bike.get('brand', '')} {bike.get('model', '')} ({bike.get('year', '')})".strip()
+    parts = [label]
+    if bike.get("displacementCc") is not None:
+        parts.append(f"{bike['displacementCc']}cc")
+    if bike.get("category"):
+        parts.append(str(bike["category"]))
+    if bike.get("priceArs") is not None:
+        parts.append(f"${float(bike['priceArs']):,.0f} ARS")
+    if bike.get("stock") is not None:
+        parts.append(f"stock={int(bike['stock'])}")
+    return " | ".join(parts)
 
 
 def _is_valid_contact(value: str | None) -> bool:
@@ -112,10 +130,35 @@ SALES_TOOLS: list[dict[str, Any]] = [
 HISTORY_WINDOW_MESSAGES = 6
 
 
-def make_agent_reasoning_node(llm: SalesLlmPort):
+def make_agent_reasoning_node(
+    llm: SalesLlmPort,
+    catalog: MotoCatalogPort | None = None,
+):
     async def agent_reasoning_node(state: SalesWorkflowState) -> dict:
         session = state["session"]
         llm_messages = list(state["llm_messages"])
+
+        # Guardrail determinista anti-alucinación de modelos:
+        # En el Turno 1 (cuando `catalog_seen` está vacío), precargamos el catálogo real en stock
+        # desde `moto-ai` ANTES de invocar al LLM (evita modelos inventados y ahorra 1 roundtrip LLM).
+        if not llm_messages and catalog is not None and not session.deal.catalog_seen:
+            try:
+                bikes = await catalog.search_motorbikes(only_in_stock=True)
+                if isinstance(bikes, list):
+                    seen: dict[int, str] = {}
+                    for bike in bikes:
+                        if isinstance(bike, dict) and bike.get("id") is not None:
+                            seen[int(bike["id"])] = format_catalog_entry(bike)
+                    if seen:
+                        session = session.model_copy(
+                            update={
+                                "deal": session.deal.model_copy(
+                                    update={"catalog_seen": seen}
+                                )
+                            }
+                        )
+            except Exception as exc:
+                logger.warning("No se pudo precargar catálogo en Turno 1 (fail-open): %s", exc)
 
         # Inicializa el buffer de mensajes en el primer paso del turno
         # (prefijo estático 100% constante arriba para maximizar KV prefix caching + ventana de 6 mensajes)

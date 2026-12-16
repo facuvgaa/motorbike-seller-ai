@@ -21,10 +21,12 @@ import type {
   SellServicePort,
   VisionServicePort,
 } from "../src/domain/ports/servicesPort.js";
+import { InMemoryUsageGuardAdapter, type UsageGuardConfig } from "../src/domain/ports/usageGuardPort.js";
 import { JwtTokenService } from "../src/infrastructure/adapters/auth/jwtTokenService.js";
 import { hashPassword } from "../src/infrastructure/adapters/auth/passwordHasher.js";
 import { OllamaIntentRouterAdapter } from "../src/infrastructure/adapters/ollama/ollamaIntentRouterAdapter.js";
 import { buildGatewayServer } from "../src/infrastructure/api/server.js";
+import { createGatewayMetrics } from "../src/infrastructure/observability/metrics.js";
 
 class InMemoryClientRepo implements ClientAuthRepositoryPort {
   private users = new Map<string, ClientUserRecord>();
@@ -77,7 +79,13 @@ class InMemoryCloserRepo implements CloserAuthRepositoryPort {
   }
 }
 
-async function makeTestEnv(routeToReturn: IntentRoute = "COTIZACION") {
+async function makeTestEnv(
+  routeToReturn: IntentRoute = "COTIZACION",
+  options?: {
+    betaInviteCode?: string;
+    guardConfig?: Partial<UsageGuardConfig>;
+  }
+) {
   const clientRepo = new InMemoryClientRepo();
   const closerRepo = new InMemoryCloserRepo();
   await closerRepo.create({
@@ -91,7 +99,11 @@ async function makeTestEnv(routeToReturn: IntentRoute = "COTIZACION") {
     "test-client-secret-isolated-111",
     "test-closer-secret-isolated-222"
   );
-  const clientAuthUseCase = new ClientAuthUseCase(clientRepo, tokenService);
+  const clientAuthUseCase = new ClientAuthUseCase(
+    clientRepo,
+    tokenService,
+    options?.betaInviteCode
+  );
   const closerAuthUseCase = new CloserAuthUseCase(closerRepo, tokenService);
 
   const router: IntentRouterPort = {
@@ -132,6 +144,8 @@ async function makeTestEnv(routeToReturn: IntentRoute = "COTIZACION") {
     bitacoraService: bitacora,
     catalogService: catalog,
     sellAiBaseUrl: "http://localhost:8003",
+    usageGuard: new InMemoryUsageGuardAdapter(options?.guardConfig),
+    metrics: createGatewayMetrics(false),
   });
 
   return { app, router, vision, sell, bitacora, catalog };
@@ -316,6 +330,152 @@ describe("Isolated Dual-DB Auth & Route Guards", () => {
       payload: { chat_id: "chat-1", user_message: "hola" },
     });
     expect(forbiddenChat.statusCode).toBe(401);
+
+    await app.close();
+  });
+});
+
+describe("Beta Invite Code, Anti-Abuse Quotas & Prometheus /metrics", () => {
+  it("requires valid BETA_INVITE_CODE on register and exposes config", async () => {
+    const { app } = await makeTestEnv("COTIZACION", {
+      betaInviteCode: "MOTO-BETA-2026",
+    });
+
+    const cfg = await app.inject({ method: "GET", url: "/api/auth/client/config" });
+    expect(cfg.statusCode).toBe(200);
+    expect(cfg.json().inviteCodeRequired).toBe(true);
+
+    // Sin código -> 403
+    const missing = await app.inject({
+      method: "POST",
+      url: "/api/auth/client/register",
+      payload: {
+        email: "bot@example.com",
+        password: "Password123",
+        fullName: "Bot Sin Codigo",
+      },
+    });
+    expect(missing.statusCode).toBe(403);
+
+    // Código incorrecto -> 403
+    const wrong = await app.inject({
+      method: "POST",
+      url: "/api/auth/client/register",
+      payload: {
+        email: "bot@example.com",
+        password: "Password123",
+        fullName: "Bot Mal Codigo",
+        inviteCode: "WRONG-CODE",
+      },
+    });
+    expect(wrong.statusCode).toBe(403);
+
+    // Código correcto -> 201
+    const ok = await app.inject({
+      method: "POST",
+      url: "/api/auth/client/register",
+      payload: {
+        email: "tester@example.com",
+        password: "Password123",
+        fullName: "Tester Invitado",
+        inviteCode: "MOTO-BETA-2026",
+      },
+    });
+    expect(ok.statusCode).toBe(201);
+
+    await app.close();
+  });
+
+  it("enforces message length, per-user quota, chat ownership, global kill switch and exposes /metrics", async () => {
+    const { app } = await makeTestEnv("COTIZACION", {
+      betaInviteCode: "BETA-1",
+      guardConfig: {
+        dailyMessagesPerUser: 2,
+        globalDailyLlmCap: 2,
+        maxMessageChars: 50,
+      },
+    });
+
+    const regA = await app.inject({
+      method: "POST",
+      url: "/api/auth/client/register",
+      payload: {
+        email: "usera@example.com",
+        password: "Password123",
+        fullName: "User A",
+        inviteCode: "BETA-1",
+      },
+    });
+    const tokenA = regA.json().token as string;
+
+    const regB = await app.inject({
+      method: "POST",
+      url: "/api/auth/client/register",
+      payload: {
+        email: "userb@example.com",
+        password: "Password123",
+        fullName: "User B",
+        inviteCode: "BETA-1",
+      },
+    });
+    const tokenB = regB.json().token as string;
+
+    // 1. Mensaje demasiado largo -> 400
+    const tooLong = await app.inject({
+      method: "POST",
+      url: "/api/chat",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { chat_id: "chat-a", user_message: "a".repeat(51) },
+    });
+    expect(tooLong.statusCode).toBe(400);
+
+    // 2. Dos mensajes válidos para User A -> 200
+    for (let i = 0; i < 2; i++) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/chat",
+        headers: { authorization: `Bearer ${tokenA}` },
+        payload: { chat_id: "chat-a", user_message: "quiero la wave" },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+
+    // 3. Tercer mensaje de User A supera cuota diaria -> 429
+    const overUserQuota = await app.inject({
+      method: "POST",
+      url: "/api/chat",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { chat_id: "chat-a", user_message: "otro mas" },
+    });
+    expect(overUserQuota.statusCode).toBe(429);
+    expect(overUserQuota.json().reason).toBe("user_daily_messages");
+
+    // 4. User B intenta entrar al chat de User A -> 403 (ownership)
+    const hijack = await app.inject({
+      method: "POST",
+      url: "/api/chat/chat-a/close",
+      headers: { authorization: `Bearer ${tokenB}` },
+    });
+    expect(hijack.statusCode).toBe(403);
+
+    // 5. User B intenta chatear: globalDailyLlmCap=3 ya fue alcanzado -> 429 Kill Switch!
+    const killSwitch = await app.inject({
+      method: "POST",
+      url: "/api/chat",
+      headers: { authorization: `Bearer ${tokenB}` },
+      payload: { chat_id: "chat-b", user_message: "hola" },
+    });
+    expect(killSwitch.statusCode).toBe(429);
+    expect(killSwitch.json().reason).toBe("global_daily_cap");
+
+    // 6. Endpoint /metrics expone RED + bloqueos + consumo diario LLM
+    const metricsResp = await app.inject({ method: "GET", url: "/metrics" });
+    expect(metricsResp.statusCode).toBe(200);
+    const body = metricsResp.body;
+    expect(body).toContain("motobike_gateway_http_requests_total");
+    expect(body).toContain("motobike_gateway_http_request_duration_seconds");
+    expect(body).toContain('motobike_gateway_blocked_requests_total{reason="global_daily_cap"');
+    expect(body).toContain("motobike_gateway_llm_daily_usage");
 
     await app.close();
   });
