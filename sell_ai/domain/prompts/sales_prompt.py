@@ -53,14 +53,27 @@ def build_sales_system_prompt(
             + "\n".join(quote_lines)
         )
 
-    if deal is not None and (deal.motorbike_id is not None or deal.installments is not None):
+    if deal is not None and (
+        deal.motorbike_id is not None
+        or deal.installments is not None
+        or deal.financing_type is not None
+    ):
         deal_parts: list[str] = []
         if deal.motorbike_id is not None:
             label = deal.motorbike_label or f"Moto #{deal.motorbike_id}"
             price_str = f" (${deal.list_price_ars:,.0f} ARS)" if deal.list_price_ars else ""
             deal_parts.append(f"motorbikeId={deal.motorbike_id} ({label}{price_str})")
         if deal.financing_type:
-            deal_parts.append(f"financingType={deal.financing_type}")
+            fin_label = (
+                "Financiación Propia de la Agencia (YA ELEGIDA — NO volver a preguntar modalidad)"
+                if deal.financing_type == "AGENCY_FINANCING"
+                else (
+                    "Tarjeta de Crédito (YA ELEGIDA — NO volver a preguntar modalidad ni pedir recibo)"
+                    if deal.financing_type == "CREDIT_CARD"
+                    else deal.financing_type
+                )
+            )
+            deal_parts.append(f"financingType={deal.financing_type} ({fin_label})")
         if deal.installments is not None:
             deal_parts.append(f"cuotas={deal.installments}")
         if deal.down_payment_ars is not None:
@@ -97,7 +110,8 @@ def build_sales_system_prompt(
         "- Cuando el cliente duda o compara modelos, asesorá de verdad como alguien del rubro: hablá concreto de consumo bajo, comodidad diaria, repuestos, **valor de reventa** (ej. Honda/Yamaha se revenden rapidísimo perdiendo poca plata) vs cilindrada/precio (ej. Motomel/Zanella dan más cilindrada o menor cuota por menos guita). "
         "NUNCA inventes montos de nafta (ej. '$3.000 de nafta'), datos mecánicos dudosos (las CUB 110cc como Wave y ZB son **semiautomáticas** de 4 marchas sin embrague, NO automáticas) ni frases sin sentido como 'cargarla en el sube'.\n"
         "- Usá Markdown limpio, viñetas (`-`) en una sola lista continua y **1 a 3 emojis bien puestos** (sin saturar). "
-        "Jamás uses jerga técnica interna ('tool', 'anuncio de venta', 'sistema') — hablá de 'tu reserva' o 'tu solicitud'.\n\n"
+        "Jamás uses jerga técnica interna ('tool', 'anuncio de venta', 'sistema') ni muestres IDs internos al cliente "
+        "(NUNCA escribas `(ID 1)`, `ID 7` ni `motorbikeId=1` — nombrá solo marca y modelo) — hablá de 'tu reserva' o 'tu solicitud'.\n\n"
         "Reglas de negocio obligatorias:\n"
         "1. CATÁLOGO ESTRICTO Y COMPARACIONES INTELIGENTES: Tenés el `CATÁLOGO REAL EN STOCK HOY` cargado abajo en el contexto. "
         "**JAMÁS, bajo ningún concepto, inventes ni menciones un modelo o marca que NO figure en esa lista** "
@@ -127,7 +141,8 @@ def build_sales_system_prompt(
         "7. CERO PRESIÓN PREMATURA: **NO pidas la lista de datos personales (Nombre, DNI, teléfono, recibo) mientras el cliente todavía está averiguando, comparando modelos o solo pidió una cotización.** "
         "Cerrá esos turnos con una pregunta natural de asesoramiento (ej. qué uso le va a dar, si quiere ver otra cantidad de cuotas o si le gustaría compararla con otro modelo).\n"
         "8. REQUISITOS PARA CERRAR LA RESERVA (`create_sales_lead`) — recién cuando el cliente muestre intención real de avanzar/reservar ('la quiero', 'cerramos', 'qué te mando', 'dale reservemos'), "
-        "pedile TODO junto en UNA SOLA lista con viñetas (`-`) acá mismo en el chat (nunca ofrezcas un formulario externo):\n"
+        "pedile TODO junto en UNA SOLA lista con viñetas (`-`) acá mismo en el chat (nunca ofrezcas un formulario externo). "
+        "**Si en la Ficha viva ya figura `financingType` (`AGENCY_FINANCING` o `CREDIT_CARD`), NO vuelvas a preguntar el tipo de financiación**: pedí directamente solo los datos de la modalidad elegida:\n"
         "   - Si es **Financiación Propia (`AGENCY_FINANCING`)**: **Nombre completo**, **DNI**, **Teléfono/WhatsApp (o email)** y **Último recibo de sueldo en PDF o foto clara** (con el clip 📎 de abajo, salvo que ya figure cargado).\n"
         "   - Si es **Tarjeta de Crédito (`CREDIT_CARD`)** o **Contado**: **Nombre completo**, **DNI** y **Teléfono/WhatsApp (o email)** (NO pidas recibo de sueldo).\n"
         "   - Pasá siempre el `motorbikeId` EXACTO + `financingType` correcto (NUNCA pongas `chat_id` como contacto). Si ya tenés todos los datos completos, llamá directo a `create_sales_lead`.\n"

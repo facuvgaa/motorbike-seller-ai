@@ -816,3 +816,50 @@ async def test_placeholder_identity_values_in_create_sales_lead_are_rejected():
     assert saved.customer_name is None
     assert saved.customer_dni is None
     assert saved.deal.customer_contact is None
+
+
+async def test_financing_type_persists_in_deal_from_user_message_and_updates_on_change():
+    """Al decir 'no tengo tarjeta' queda AGENCY_FINANCING en el state y en el prompt; si luego dice 'con tarjeta', pasa a CREDIT_CARD."""
+    memory = FakeSessionMemory()
+    repo = FakeConversationRepo()
+    notifier = FakeNotifier()
+
+    captured_prompts: list[str] = []
+
+    class CapturingLlm(SequenceFakeLlm):
+        async def reason_step(self, messages, tools):
+            captured_prompts.append(messages[0]["content"])
+            return await super().reason_step(messages, tools)
+
+    llm = CapturingLlm(
+        [
+            LlmStepResponse(content="Perfecto, vamos con financiación propia."),
+            LlmStepResponse(content="Dale, cambiamos a tarjeta de crédito."),
+        ]
+    )
+
+    workflow = LangGraphSalesWorkflowAdapter(llm=llm, catalog=FakeCatalog())
+    uc = HandleSalesTurnUseCase(memory, repo, workflow, notifier)
+
+    await uc.execute(
+        HandleSalesTurnCommand(
+            chat_id="chat-fin",
+            user_message="no tengo tarjeta de credito asi que quiero financiar",
+        )
+    )
+    s1 = await memory.get("chat-fin")
+    assert s1 is not None
+    assert s1.deal.financing_type == "AGENCY_FINANCING"
+    assert "financingType=AGENCY_FINANCING" in captured_prompts[0]
+    assert "YA ELEGIDA" in captured_prompts[0]
+
+    await uc.execute(
+        HandleSalesTurnCommand(
+            chat_id="chat-fin",
+            user_message="mejor pago con tarjeta de credito en 12 cuotas",
+        )
+    )
+    s2 = await memory.get("chat-fin")
+    assert s2 is not None
+    assert s2.deal.financing_type == "CREDIT_CARD"
+    assert "financingType=CREDIT_CARD" in captured_prompts[1]
