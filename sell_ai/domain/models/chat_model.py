@@ -37,6 +37,7 @@ class DealDraft(BaseModel):
     financing_type: str | None = None
     installments: int | None = None
     down_payment_ars: float | None = None
+    down_payment_user_provided: bool = False
     include_registration_in_financing: bool | None = None
     monthly_installment_ars: float | None = None
     on_road_price_ars: float | None = None

@@ -695,3 +695,75 @@ async def test_deal_draft_preserves_exact_quotes_per_bike_without_mixing():
     assert "en_mano=$876,750" in final_prompt
     assert "Moto ID 7: Motomel Skua 150 (2026)" in final_prompt
     assert "en_mano=$847,000" in final_prompt
+
+
+async def test_auto_minimum_down_payment_is_not_carried_over_when_including_registration():
+    """Si el cliente nunca dijo un anticipo, arrastrar el mínimo viejo al incluir patentamiento debe limpiarse a None."""
+    memory = FakeSessionMemory()
+    repo = FakeConversationRepo()
+    notifier = FakeNotifier()
+
+    received_down_payments: list[float | None] = []
+
+    class TrackingCatalog(FakeCatalog):
+        async def calculate_financing(self, **kwargs):
+            received_down_payments.append(kwargs.get("down_payment_ars"))
+            include_reg = bool(kwargs.get("include_registration_in_financing", False))
+            min_dp = 647350.0 if include_reg else 590000.0
+            dp = kwargs.get("down_payment_ars")
+            return {
+                "motorbikeId": 1,
+                "motorbikeLabel": "Honda Wave 110S (2026)",
+                "financingType": "AGENCY_FINANCING",
+                "installments": 12,
+                "listPriceArs": 2950000.0,
+                "onRoadPriceArs": 3236750.0,
+                "includeRegistrationInFinancing": include_reg,
+                "downPaymentArs": min_dp if dp is None else dp,
+                "monthlyInstallmentArs": 295000.0,
+                "totalCashUpfrontArs": min_dp if include_reg else 876750.0,
+                "eligibility": "SALARY_NOT_PROVIDED",
+            }
+
+    llm = SequenceFakeLlm(
+        [
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-1",
+                        name="calculate_financing",
+                        arguments={"motorbikeId": 1, "installments": 12, "financingType": "AGENCY_FINANCING"},
+                    )
+                ]
+            ),
+            LlmStepResponse(content="Cotización inicial lista."),
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-2",
+                        name="calculate_financing",
+                        arguments={
+                            "motorbikeId": 1,
+                            "installments": 12,
+                            "financingType": "AGENCY_FINANCING",
+                            "downPaymentArs": 590000,
+                            "includeRegistrationInFinancing": True,
+                        },
+                    )
+                ]
+            ),
+            LlmStepResponse(content="Cotización con patentamiento incluido lista."),
+        ]
+    )
+
+    workflow = LangGraphSalesWorkflowAdapter(llm=llm, catalog=TrackingCatalog())
+    uc = HandleSalesTurnUseCase(memory, repo, workflow, notifier)
+
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-dp", user_message="cotizame la wave en 12"))
+    await uc.execute(HandleSalesTurnCommand(chat_id="chat-dp", user_message="y con patentamiento incluido?"))
+
+    assert received_down_payments == [None, None]
+    saved = await memory.get("chat-dp")
+    assert saved is not None
+    assert saved.deal.down_payment_ars == 647350.0
+    assert saved.deal.down_payment_user_provided is False

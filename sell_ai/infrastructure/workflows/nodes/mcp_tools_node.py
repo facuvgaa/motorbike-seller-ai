@@ -63,11 +63,23 @@ def make_mcp_tools_node(catalog: MotoCatalogPort):
                 elif tc.name == "calculate_financing":
                     # Seguridad determinista: NUNCA aceptar un sueldo inventado por el LLM;
                     # solo se usa el sueldo neto verificado por `vision` en sesión.
+                    raw_down_payment = args.get("downPaymentArs")
+                    effective_down_payment = raw_down_payment
+                    if (
+                        raw_down_payment is not None
+                        and not session.deal.down_payment_user_provided
+                        and session.deal.down_payment_ars is not None
+                        and abs(float(raw_down_payment) - session.deal.down_payment_ars) < 1.0
+                    ):
+                        # El LLM arrastró el anticipo mínimo automático del turno anterior:
+                        # lo omitimos para que moto-ai recalcule el mínimo correcto del nuevo plan.
+                        effective_down_payment = None
+
                     result = await catalog.calculate_financing(
                         motorbike_id=int(args["motorbikeId"]),
                         installments=int(args["installments"]),
                         financing_type=args.get("financingType"),
-                        down_payment_ars=args.get("downPaymentArs"),
+                        down_payment_ars=effective_down_payment,
                         net_salary_ars=session.net_salary_ars,
                         include_registration_in_financing=bool(
                             args.get("includeRegistrationInFinancing", False)
@@ -86,6 +98,7 @@ def make_mcp_tools_node(catalog: MotoCatalogPort):
                             deal_patch["installments"] = int(result["installments"])
                         if result.get("downPaymentArs") is not None:
                             deal_patch["down_payment_ars"] = float(result["downPaymentArs"])
+                        deal_patch["down_payment_user_provided"] = effective_down_payment is not None
                         if result.get("includeRegistrationInFinancing") is not None:
                             deal_patch["include_registration_in_financing"] = bool(
                                 result["includeRegistrationInFinancing"]

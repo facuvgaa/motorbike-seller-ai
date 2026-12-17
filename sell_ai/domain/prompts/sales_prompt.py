@@ -64,7 +64,12 @@ def build_sales_system_prompt(
         if deal.installments is not None:
             deal_parts.append(f"cuotas={deal.installments}")
         if deal.down_payment_ars is not None:
-            deal_parts.append(f"anticipo=${deal.down_payment_ars:,.0f}")
+            if deal.down_payment_user_provided:
+                deal_parts.append(f"anticipo_informado_por_cliente=${deal.down_payment_ars:,.0f}")
+            else:
+                deal_parts.append(
+                    f"anticipo_minimo_calculado=${deal.down_payment_ars:,.0f} (NO informado por el cliente)"
+                )
         if deal.include_registration_in_financing is not None:
             deal_parts.append(
                 f"patentamiento_financiado={deal.include_registration_in_financing}"
@@ -106,7 +111,9 @@ def build_sales_system_prompt(
         "(o llamá primero a `calculate_financing` en paralelo antes de escribir cualquier número de cuota). "
         "Si volvés a mencionar los números de una moto ya cotizada, copialos EXACTOS de `Cotizaciones EXACTAS ya calculadas` para ese `motorbikeId`; "
         "si la moto, cantidad de cuotas o modalidad no figura ahí, llamá primero a `calculate_financing`. "
-        "Si el cliente NO mencionó un monto de anticipo, omití `downPaymentArs` y nunca digas que ofreció un anticipo que no dijo.\n"
+        "Si el cliente NO mencionó un monto de anticipo (aunque figure `anticipo_minimo_calculado` en la ficha), "
+        "omití SIEMPRE `downPaymentArs` al llamar `calculate_financing` (especialmente al cambiar cuotas o `includeRegistrationInFinancing=true`) "
+        "y nunca digas que ofreció un anticipo que no dijo.\n"
         "3. MODALIDADES DE PAGO (no las mezcles):\n"
         "   - **Contado / Transferencia**: precio puesto en calle (lista + patentamiento y formularios). NO requiere recibo de sueldo.\n"
         "   - **Tarjeta de Crédito** (`financingType='CREDIT_CARD'`, en 3, 6, 12 o 18 cuotas): **sin anticipo obligatorio ($0)** y **sin recibo de sueldo**. "
