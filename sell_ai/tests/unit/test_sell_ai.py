@@ -767,3 +767,52 @@ async def test_auto_minimum_down_payment_is_not_carried_over_when_including_regi
     assert saved is not None
     assert saved.deal.down_payment_ars == 647350.0
     assert saved.deal.down_payment_user_provided is False
+
+
+async def test_placeholder_identity_values_in_create_sales_lead_are_rejected():
+    """Si el LLM inventa placeholders ('Cliente', '00000000', 'cliente@example.com'), el guardrail debe pedir todos los datos reales."""
+    memory = FakeSessionMemory()
+    repo = FakeConversationRepo()
+    notifier = FakeNotifier()
+    catalog = FakeCatalog()
+
+    llm = SequenceFakeLlm(
+        [
+            LlmStepResponse(
+                tool_calls=[
+                    LlmToolCall(
+                        id="tc-fake-lead",
+                        name="create_sales_lead",
+                        arguments={
+                            "idempotencyKey": "k-1",
+                            "chatId": "chat-ph",
+                            "motorbikeId": 1,
+                            "installments": 6,
+                            "financingType": "AGENCY_FINANCING",
+                            "customerAccepted": True,
+                            "customerName": "Cliente",
+                            "customerDni": "00000000",
+                            "customerContact": "cliente@example.com",
+                        },
+                    )
+                ]
+            )
+        ]
+    )
+
+    workflow = LangGraphSalesWorkflowAdapter(llm=llm, catalog=catalog)
+    uc = HandleSalesTurnUseCase(memory, repo, workflow, notifier)
+
+    res = await uc.execute(HandleSalesTurnCommand(chat_id="chat-ph", user_message="dale cerremos por la wave"))
+
+    assert catalog.created_leads == []
+    assert "nombre completo" in res.reply.lower()
+    assert "dni" in res.reply.lower()
+    assert "recibo de sueldo" in res.reply.lower()
+    assert "ya anoté todos tus datos" not in res.reply.lower()
+
+    saved = await memory.get("chat-ph")
+    assert saved is not None
+    assert saved.customer_name is None
+    assert saved.customer_dni is None
+    assert saved.deal.customer_contact is None

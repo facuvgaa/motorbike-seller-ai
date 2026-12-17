@@ -29,16 +29,91 @@ def format_catalog_entry(bike: dict[str, Any]) -> str:
     return " | ".join(parts)
 
 
+_PLACEHOLDER_NAMES = {
+    "cliente",
+    "usuario",
+    "nombre",
+    "nombre completo",
+    "n/a",
+    "na",
+    "none",
+    "null",
+    "pendiente",
+    "desconocido",
+    "sin datos",
+    "test",
+    "ejemplo",
+    "anonimo",
+    "anónimo",
+}
+
+_PLACEHOLDER_EMAIL_DOMAINS = {
+    "example.com",
+    "example.org",
+    "example.net",
+    "ejemplo.com",
+    "test.com",
+    "placeholder.com",
+    "invalid",
+    "mail.invalid",
+}
+
+_PLACEHOLDER_NUMBER_SEQUENCES = {
+    "1234567",
+    "12345678",
+    "123456789",
+    "1234567890",
+    "01234567",
+    "012345678",
+    "87654321",
+    "98765432",
+    "987654321",
+}
+
+
+def _is_valid_customer_name(value: str | None) -> bool:
+    if not value:
+        return False
+    cleaned = " ".join(value.strip().split())
+    if not cleaned or cleaned.lower() in _PLACEHOLDER_NAMES:
+        return False
+    if cleaned.lower().startswith(("cliente ", "usuario ", "placeholder")):
+        return False
+    letters = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]", cleaned)
+    return len(letters) >= 2
+
+
+def _is_valid_dni(value: str | None) -> bool:
+    if not value:
+        return False
+    digits = re.sub(r"\D", "", value)
+    if not (7 <= len(digits) <= 8):
+        return False
+    if len(set(digits)) == 1 or digits in _PLACEHOLDER_NUMBER_SEQUENCES:
+        return False
+    return True
+
+
 def _is_valid_contact(value: str | None) -> bool:
     if not value:
         return False
     cleaned = value.strip()
     if not cleaned or cleaned.lower().startswith("chat-"):
         return False
-    if "@" in cleaned and "." in cleaned.split("@")[-1]:
+    if "@" in cleaned:
+        local, _, domain = cleaned.rpartition("@")
+        domain_l = domain.lower()
+        if not local or "." not in domain_l:
+            return False
+        if domain_l in _PLACEHOLDER_EMAIL_DOMAINS:
+            return False
         return True
     digits = re.sub(r"\D", "", cleaned)
-    return 8 <= len(digits) <= 15
+    if not (8 <= len(digits) <= 15):
+        return False
+    if len(set(digits)) == 1 or digits in _PLACEHOLDER_NUMBER_SEQUENCES:
+        return False
+    return True
 
 SALES_TOOLS: list[dict[str, Any]] = [
     {
@@ -93,7 +168,8 @@ SALES_TOOLS: list[dict[str, Any]] = [
             "name": "create_sales_lead",
             "description": (
                 "Crea un anuncio de venta Human-in-the-Loop para que un asesor humano cierre la operación. "
-                "Requiere nombre completo, DNI y teléfono/WhatsApp o email real del cliente. "
+                "SOLO llamarla cuando el cliente YA informó su nombre real, DNI real y teléfono/WhatsApp o email real "
+                "(NUNCA inventes placeholders como 'Cliente', '00000000' o 'cliente@example.com'). "
                 "El sueldo neto y la URL S3 se inyectan automáticamente desde Vision."
             ),
             "parameters": {
@@ -190,15 +266,23 @@ def make_agent_reasoning_node(
                     arg_name = tc.arguments.get("customerName")
                     arg_dni = tc.arguments.get("customerDni")
                     arg_contact = tc.arguments.get("customerContact")
-                    if arg_name and str(arg_name).strip():
-                        customer_name = str(arg_name).strip()
-                    if arg_dni and str(arg_dni).strip():
-                        customer_dni = str(arg_dni).replace(".", "").strip()
+                    if not _is_valid_customer_name(customer_name):
+                        customer_name = None
+                    if not _is_valid_dni(customer_dni):
+                        customer_dni = None
+                    if arg_name and _is_valid_customer_name(str(arg_name)):
+                        customer_name = " ".join(str(arg_name).strip().split())
+                    if arg_dni and _is_valid_dni(str(arg_dni)):
+                        customer_dni = re.sub(r"\D", "", str(arg_dni))
 
                     effective_contact = (
                         str(arg_contact).strip()
                         if _is_valid_contact(str(arg_contact) if arg_contact else None)
-                        else session.deal.customer_contact
+                        else (
+                            session.deal.customer_contact
+                            if _is_valid_contact(session.deal.customer_contact)
+                            else None
+                        )
                     )
 
                     if not customer_name:
