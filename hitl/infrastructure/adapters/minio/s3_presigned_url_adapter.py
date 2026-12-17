@@ -18,12 +18,12 @@ class S3PresignedUrlAdapter(PresignedUrlPort):
         secret_key: str | None = None,
     ) -> None:
         self._default_bucket = default_bucket
+        resolved_endpoint = endpoint_url or f"https://s3.{region}.amazonaws.com"
         kwargs: dict = {
             "region_name": region,
+            "endpoint_url": resolved_endpoint,
             "config": Config(signature_version="s3v4"),
         }
-        if endpoint_url:
-            kwargs["endpoint_url"] = endpoint_url
         if access_key and secret_key:
             kwargs["aws_access_key_id"] = access_key
             kwargs["aws_secret_access_key"] = secret_key

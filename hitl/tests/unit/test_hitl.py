@@ -190,6 +190,21 @@ async def test_s3_presigned_url_adapter_parses_and_signs_minio_url():
     assert "X-Amz-Signature=" in url
 
 
+async def test_s3_presigned_url_adapter_uses_regional_aws_endpoint_by_default():
+    adapter = S3PresignedUrlAdapter(
+        default_bucket="motobike-prod-vision-docs",
+        region="us-east-2",
+        endpoint_url=None,
+        access_key="AKIAFAKEKEY",
+        secret_key="FAKESECRETKEY",
+    )
+    url = await adapter.generate_url("s3://motobike-prod-vision-docs/uploads/a.pdf", expires_in_seconds=300)
+    assert url is not None
+    assert url.startswith("https://s3.us-east-2.amazonaws.com/motobike-prod-vision-docs/uploads/a.pdf?")
+    assert "us-east-2" in url
+    assert "X-Amz-Signature=" in url
+
+
 async def test_bedrock_summarizer_parses_fenced_json():
     adapter = BedrockChatSummarizerAdapter(
         base_url="https://example.invalid/v1",

@@ -58,7 +58,7 @@ jobs:
             docker compose -f docker-compose.prod.yml -f docker-compose.obs.yml --env-file .env.prod up -d --remove-orphans
             docker image prune -f
 
-            docker compose -f docker-compose.prod.yml -f docker-compose.obs.yml ps
+            docker compose -f docker-compose.prod.yml -f docker-compose.obs.yml --env-file .env.prod ps
 
       - name: Notify Slack
         if: always() && steps.check.outputs.ready == 'true'
